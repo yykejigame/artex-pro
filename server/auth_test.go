@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -317,5 +318,49 @@ func TestValidatePassword(t *testing.T) {
 				t.Fatalf("validatePassword(%q)=%q, wantErr=%v", tc.pw, got, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestLocalNoAuthSkipsJWTOnLoopback(t *testing.T) {
+	t.Setenv("ARTEX_LOCAL_NO_AUTH", "1")
+	s := &Server{}
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	h := s.requireAuth(inner)
+
+	req := httptest.NewRequest("GET", "/api/agent/v1/tasks", nil)
+	req.RemoteAddr = "127.0.0.1:54321"
+	req.Host = "127.0.0.1:18787"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("loopback no-auth status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	req2 := httptest.NewRequest("GET", "/api/agent/v1/tasks", nil)
+	req2.RemoteAddr = "8.8.8.8:54321"
+	req2.Host = "example.com"
+	w2 := httptest.NewRecorder()
+	h.ServeHTTP(w2, req2)
+	if w2.Code != http.StatusUnauthorized {
+		t.Fatalf("non-loopback status=%d want 401 body=%s", w2.Code, w2.Body.String())
+	}
+}
+
+func TestAgentHealthIsAuthExempt(t *testing.T) {
+	s := &Server{}
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	h := s.requireAuth(inner)
+	req := httptest.NewRequest("GET", "/api/agent/v1/health", nil)
+	req.RemoteAddr = "8.8.8.8:1"
+	req.Host = "example.com"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("agent health status=%d want 200", w.Code)
 	}
 }

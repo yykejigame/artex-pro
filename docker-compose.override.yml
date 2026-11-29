@@ -1,0 +1,5 @@
+services:
+  artex:
+    ports: !override
+      - "18787:8787"
+      - "127.0.0.1:18788:8788"

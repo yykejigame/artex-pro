@@ -200,6 +200,9 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {
+	if localNoAuthEnabled() {
+		log.Printf("[auth] ARTEX_LOCAL_NO_AUTH is on: loopback requests skip admin password and JWT on /api")
+	}
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
@@ -790,6 +793,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerSideRoutes(mux)
 	s.registerSharedBrowserRoutes(mux)
+	s.registerAgentAPI(mux)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)
@@ -848,6 +852,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/assets", s.attachTaskAssets)
 	mux.HandleFunc("DELETE /api/tasks/{id}/assets/{assetID}", s.detachTaskAsset)
 	mux.HandleFunc("GET /api/tasks/{id}/intent-assets", s.taskIntentAssets)
+
+	// foothold impact (local): quantified possession levels and next-hop reach
+	mux.HandleFunc("GET /api/tasks/{id}/foothold", s.footholdSummary)
+	mux.HandleFunc("POST /api/tasks/{id}/foothold/impact", s.footholdRecordImpact)
+	mux.HandleFunc("DELETE /api/tasks/{id}/foothold/impact/{iid}", s.footholdDeleteImpact)
+	mux.HandleFunc("POST /api/tasks/{id}/foothold/expand", s.footholdExpand)
 
 	// workspace file manager (over workDir)
 	mux.HandleFunc("GET /api/workspace/list", s.wsList)

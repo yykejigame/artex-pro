@@ -14,6 +14,14 @@ set -u
 
 cd "$(dirname "$0")" || exit 1
 
+# Optional workstation override (not committed): ARTEX_LOCAL_NO_AUTH=1 for loopback-only use.
+if [ -f ./local-no-auth.env ]; then
+	# shellcheck disable=SC1091
+	set -a
+	. ./local-no-auth.env
+	set +a
+fi
+
 BIN=./artex
 [ -x "$BIN" ] || { echo "[artex] executable $BIN not found" >&2; exit 1; }
 

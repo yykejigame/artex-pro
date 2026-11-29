@@ -46,6 +46,9 @@ import type {
   FindingDeepenResponse,
   FindingGroupsPage,
   FindingQuery,
+  FootholdAccessLevel,
+  FootholdImpact,
+  FootholdSummary,
   FindingRetest,
   FindingReportState,
   FindingStats,
@@ -520,6 +523,26 @@ export const api = {
     post<TaskScopeRow>(`/tasks/${id}/scope`, { kind, value, reason }),
   // Delete one test scope row of this task.
   deleteTaskScope: (id: string, scopeId: number) => del<{ ok: boolean }>(`/tasks/${id}/scope/${scopeId}`),
+  // Foothold impact (local custom): quantified possession summary per task.
+  foothold: (id: string) => get<FootholdSummary>(`/tasks/${id}/foothold`),
+  recordFootholdImpact: (
+    id: string,
+    body: {
+      finding_id?: number;
+      asset_id?: number;
+      access_level: FootholdAccessLevel;
+      label: string;
+      admins_count?: number;
+      users_affected?: number;
+      records_affected?: number;
+      reachable?: string[];
+      pointer?: string;
+    },
+  ) => post<FootholdImpact>(`/tasks/${id}/foothold/impact`, body),
+  deleteFootholdImpact: (id: string, impactId: number) =>
+    del<{ ok: boolean }>(`/tasks/${id}/foothold/impact/${impactId}`),
+  expandFoothold: (id: string, kind: string, value: string, reason?: string) =>
+    post<TaskScopeRow>(`/tasks/${id}/foothold/expand`, { kind, value, reason }),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 

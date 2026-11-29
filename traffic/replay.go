@@ -35,8 +35,18 @@ const (
 	// is false (the default). The capture proxy strips it unconditionally
 	// before forwarding and bypasses rewrite rules only when the value matches
 	// a live registered nonce.
-	replayNonceHeader = "X-ARTEX-Replay-Nonce"
+	// The name must not identify this console if a strip ever fails and the
+	// header reaches a target log (local).
+	replayNonceHeader = "X-Internal-Replay-Nonce"
+	// legacyReplayNonceHeader is still stripped so in-flight or forged copies
+	// of the old name never leave the capture proxy.
+	legacyReplayNonceHeader = "X-ARTEX-Replay-Nonce"
 )
+
+// isReplayNonceHeader matches the current and the legacy nonce header name.
+func isReplayNonceHeader(k string) bool {
+	return strings.EqualFold(k, replayNonceHeader) || strings.EqualFold(k, legacyReplayNonceHeader)
+}
 
 // replayNonces holds live single-use nonces for in-flight Replay calls that
 // bypass capture rewrite rules (ApplyRules == false).
@@ -135,7 +145,8 @@ var replayDropped = map[string]bool{
 	"Te":                  true,
 	"Trailer":             true,
 	"Expect":              true,
-	http.CanonicalHeaderKey(replayNonceHeader): true,
+	http.CanonicalHeaderKey(replayNonceHeader):    true,
+	http.CanonicalHeaderKey(legacyReplayNonceHeader): true,
 }
 
 // replayRecorded reports whether the proxy records a request to scheme://host:

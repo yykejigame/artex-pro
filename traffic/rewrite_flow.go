@@ -29,6 +29,10 @@ import (
 // stays until the flow's exchange is recorded or the flow is finished, so the
 // Response hook never takes a rewritten request for the client's.
 
+// blandBrowserUA is a current desktop Chrome UA (local; matches the worker
+// BROWSER_UA and the noise governor default).
+const blandBrowserUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 // Limits of the request snapshots.
 const (
 	maxSnapEntries = 1024     // entries holding an original request
@@ -431,22 +435,45 @@ func takeReplayNonce(h http.Header) (nonce string, present bool) {
 	}
 	count := 0
 	for k, vs := range h {
-		if strings.EqualFold(k, replayNonceHeader) {
-			present = true
-			for _, v := range vs {
-				count++
-				if count == 1 {
-					nonce = strings.TrimSpace(v)
-				}
-			}
-			delete(h, k)
+		if !isReplayNonceHeader(k) {
+			continue
 		}
+		present = true
+		for _, v := range vs {
+			count++
+			if count == 1 {
+				nonce = strings.TrimSpace(v)
+			}
+		}
+		delete(h, k)
 	}
 	if count != 1 {
 		return "", present
 	}
 	return nonce, present
 }
+// sanitizeOutboundUA replaces a User-Agent that names this console or a
+// generic client with a bland browser UA, so access logs on the target never
+// carry a scanner or vendor fingerprint (local).
+func sanitizeOutboundUA(h http.Header) {
+	if h == nil {
+		return
+	}
+	if ua := h.Get("User-Agent"); ua != "" && isFingerprintUA(ua) {
+		h.Set("User-Agent", blandBrowserUA)
+	}
+}
+
+func isFingerprintUA(ua string) bool {
+	l := strings.ToLower(ua)
+	for _, p := range []string{"artex", "norma/", "go-http-client", "python-requests/", "autumn-27", "hinln", "baarai"} {
+		if strings.Contains(l, p) {
+			return true
+		}
+	}
+	return false
+}
+
 
 // Request runs the request phase. The result goes on the flow only once the
 // request's snapshot slot is reserved; without one the request leaves as the
@@ -455,6 +482,9 @@ func (s *sink) Request(f *mproxy.Flow) {
 	if s.t == nil || f.Request == nil || f.Request.URL == nil {
 		return
 	}
+	// OPSEC (local): a User-Agent that names this console or a generic client
+	// is swapped for a bland browser UA on every outbound request.
+	sanitizeOutboundUA(f.Request.Header)
 	// Strip the internal replay bypass header unconditionally before forwarding
 	// or running rules; honour it only when its value matches a registered nonce.
 	if nonce, present := takeReplayNonce(f.Request.Header); present && consumeReplayNonce(nonce) {

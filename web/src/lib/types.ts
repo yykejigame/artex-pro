@@ -1958,3 +1958,65 @@ export interface SharedBrowserInput {
   text?: string;
   keyCode?: number;
 }
+// 战果与横向（foothold impact）预览类型，对应后端 db.FootholdSummary。
+export type FootholdAccessLevel = "read" | "credential" | "write" | "exec" | "admin" | "root";
+
+export interface FootholdLevelBucket {
+  level: FootholdAccessLevel;
+  count: number;
+  asset_ids: number[];
+}
+
+export interface FootholdCompromisedAsset {
+  asset_id: number;
+  label: string;
+  type: string;
+  level: FootholdAccessLevel;
+  finding_ids: number[];
+}
+
+export interface FootholdExpansionCandidate {
+  value: string;
+  kind: "subdomain" | "ip" | "root_domain" | "target";
+  reason: string;
+  from_id?: number;
+  in_scope: boolean;
+}
+
+export interface FootholdFindingBrief {
+  id: number;
+  name: string;
+  vulnclass: string;
+  severity: string;
+  level: FootholdAccessLevel;
+}
+
+export interface FootholdImpact {
+  id: number;
+  task_id: number;
+  finding_id?: number;
+  asset_id?: number;
+  access_level: FootholdAccessLevel;
+  label: string;
+  admins_count: number;
+  users_affected: number;
+  records_affected: number;
+  reachable: string[];
+  pointer: string;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FootholdSummary {
+  levels: FootholdLevelBucket[];
+  top_level: FootholdAccessLevel | "";
+  compromised_assets: FootholdCompromisedAsset[];
+  admins_compromised: number;
+  users_affected: number;
+  records_affected: number;
+  finding_count: number;
+  candidates: FootholdExpansionCandidate[];
+  impacts: FootholdImpact[];
+  findings: Record<number, FootholdFindingBrief>;
+}

@@ -177,7 +177,7 @@ func TestClosedJudgePromptGolden(t *testing.T) {
 	}
 }
 
-const closedPromptSHA256 = "8328bb7e3bcb1dbf109b57496d11e1907b21933af3fdfeaeb7b6f8516f445186"
+const closedPromptSHA256 = "c518bf1f5c09023eac31835e07a55d716eeb03ebbc33936d878073cb650893e8"
 
 // Golden of the existing behaviour: freeform sends the unchanged prompt and
 // review input, honours the reviewer's verdict and the configured fail action,
@@ -225,8 +225,9 @@ func TestFreeformJudgeUnchanged(t *testing.T) {
 	}
 }
 
-// Digest of EffectiveJudgePrompt(DefaultJudgePrompt) as on main before closed mode.
-const freeformPromptSHA256 = "9b3372d154e10c7503d68324de86adcc079f7ee6beece7ee412eac00ae0d98ca"
+// Digest of EffectiveJudgePrompt(DefaultJudgePrompt); updated for the local
+// A7/contest-persist judge customization (D1-D5/A1/A2 rewritten, A7 added).
+const freeformPromptSHA256 = "a35871da36242d5c5b3439c45497ab2da89003fde14f41ae633a7a02038e15c0"
 
 func TestOperatorPolicyIsBoundedData(t *testing.T) {
 	if operatorPolicy(DefaultJudgePrompt) != nil || operatorPolicy("  ") != nil {

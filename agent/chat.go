@@ -104,7 +104,7 @@ func chatSystem(agentKey, dataDir, workDir string) string {
 	if isOrchestrationChatAgent(agentKey) {
 		return body
 	}
-	return body + chatWorkDirSpec(workDir) + noiseProfileBlock()
+	return body + chatWorkDirSpec(workDir) + opsecSpec() + noiseProfileBlock()
 }
 
 // chatBaseTools returns the built-in base tool set for a chat agent before
@@ -198,7 +198,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 
 	var bashEnv []string
 	if !isOrchestrationChatAgent(agentKey) {
-		bashEnv = proxyEnv(c.proxyAddr, c.proxyCACert) // Bash subcommands go through the proxy + trust the CA by default
+		bashEnv = withBROWSERUA(proxyEnv(c.proxyAddr, c.proxyCACert)) // Bash subcommands go through the proxy + trust the CA by default; BROWSER_UA set for OPSEC
 	}
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)

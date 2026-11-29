@@ -360,15 +360,63 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// localNoAuthEnabled reports whether the local no-auth mode is on. Loopback
+// only: never enable it when ARTEX is bound beyond localhost.
+func localNoAuthEnabled() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("ARTEX_LOCAL_NO_AUTH"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// requestFromLoopback reports whether the request's Host header or client
+// address names the loopback interface.
+func requestFromLoopback(r *http.Request) bool {
+	host := r.Host
+	if i := strings.LastIndex(host, ":"); i >= 0 {
+		host = host[:i]
+	}
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		switch host {
+		case "127.0.0.1", "::1":
+			return true
+		}
+	}
+	ip := clientIP(r, nil)
+	return ip == "127.0.0.1" || ip == "::1"
+}
+
+// authExemptPath lists the paths requireAuth lets through without a session:
+// the auth routes themselves and the unauthenticated health/ready probes
+// (console and the /api/agent/v1 aliases).
+func authExemptPath(p string) bool {
+	switch p {
+	case "/api/health", "/api/ready", "/api/agent/v1/health", "/api/agent/v1/ready":
+		return true
+	}
+	return strings.HasPrefix(p, "/api/auth/")
+}
+
 // requireAuth wraps h with JWT validation.
 // /api/auth/*, /api/health and /api/ready are exempt.
+// ARTEX_LOCAL_NO_AUTH=1 also skips JWT for loopback requests (Cursor / local helpers).
 // A state-changing request whose session is the cookie must be same-origin
 // (see sameOrigin), so that a foreign page cannot act with the operator's
 // session. Requests that carry a bearer token, and GET and HEAD, are not checked.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
+		if authExemptPath(p) {
+			h.ServeHTTP(w, r)
+			return
+		}
+		if localNoAuthEnabled() && requestFromLoopback(r) {
 			h.ServeHTTP(w, r)
 			return
 		}

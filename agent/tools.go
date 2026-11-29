@@ -1417,6 +1417,21 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 			return 0, fmt.Errorf("%s", b.String())
 		}
 	}
+	// privilege ceiling (local): once the task holds a privilege class, an
+	// intent that stays at that rung is refused in code, not just in the prompt.
+	if t.worker == "planner" && t.ts != nil {
+		held, err := t.ts.AdmissionFindings(t.taskID)
+		if err != nil {
+			return 0, fmt.Errorf("privilege-ceiling check failed: %w", err)
+		}
+		live, err := t.ts.AdmissionLiveIntents()
+		if err != nil {
+			return 0, fmt.Errorf("privilege-ceiling check failed: %w", err)
+		}
+		if reason := db.RejectIntent(held, live, it.Summary); reason != "" {
+			return 0, fmt.Errorf("%s", reason)
+		}
+	}
 	payload := map[string]any{"summary": it.Summary}
 	if len(anchors) > 0 {
 		payload["asset_ids"] = anchors
@@ -1458,6 +1473,7 @@ func (t *ToolSet) addOneIntent(it intentItem) (int64, error) {
 
 func (t *ToolSet) addIntent() actool.CoreTool {
 	return t.writeExpTool("add_intent", "Generate [exploration directions] into the frontier and link them into the exploration graph. An intent is an open exploration direction, not a fixed type — describe freely in one summary sentence what to explore/verify/exploit.\n"+
+		"When the planner dispatches, a privilege ceiling applies: after the task already holds a class of read / IDOR / allowlist / role-write, a same-or-lower intent is refused. Dispatch only directions that raise privilege (an in-the-door admin session, host command execution / a foothold, or uid=0 / kernel implant / contest persist once www exec is held). www RCE and OS root are different rungs. Do not dispatch synonymous endpoints; have the worker attach them with record_fact onto an existing finding.\n"+
 		"★Batch preferred: put multiple new directions filtered in one round into the intents array in a single submission (saves round trips vs. one call per item). Returns an ids array, same length and order as intents (failed items get id=0, details in errors). For a single intent, omit intents and pass the top-level summary.\n"+
 		"Stateful targets: check mutation_leases / lease_status before dispatching a competing mutating intent on an already-leased host (prefer read-only work, wait, or kill_work if stale).",
 		obj(map[string]any{
@@ -1663,6 +1679,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					return actool.Errorf(fmt.Sprintf("prove_goal refused: finding %d cannot close goal %d (%s). The finding remains recorded and visible; bind at least one verified traffic_ref matching the finding's asset via bind_finding_traffic, or for non-HTTP goals prove with a fact backed by a recorded operator message. Goal %d stays open.", ev, goal, check.Reason, goal)), nil
 				}
 			}
+			// privilege ceiling (local): reject negative conclusions, non-interactive
+			// OS-root claims, and goals whose accept_any tokens are absent.
+			if why := goalProofReject(goalNode, evidenceNode, a.Reason); why != "" {
+				return actool.Errorf(why), nil
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// Each time a goal is marked met, check whether [all goals] of this task are
@@ -1684,6 +1705,73 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			}
 			return actool.Text(fmt.Sprintf("goal %d marked met", goal)), nil
 		})
+}
+
+// goalProofReject blocks prove_goal when the evidence is a negative result, or
+// when the goal payload lists accept_any and neither the evidence nor the
+// reason contains one of those tokens. Goals without accept_any are unchanged.
+func goalProofReject(goal, evidence *db.Node, reason string) string {
+	if goal == nil || evidence == nil {
+		return "missing goal or evidence"
+	}
+	evText := nodePayloadText(evidence)
+	for _, n := range []string{"全否", "0 命中", "0命中", "未闭合为 webshell", "不算完成"} {
+		if strings.Contains(evText, n) {
+			return "evidence is a negative conclusion (" + n + "); the goal cannot be marked met"
+		}
+	}
+	goalText := nodePayloadText(goal)
+	proof := evText + "\n" + reason
+	if osRootGoalText(goalText) && !db.InteractiveRootProof(strings.ToLower(proof)) {
+		return "OS root stays open: file-read of passwd/shadow or a root-owned process is not interactive uid=0(root) / SYSTEM"
+	}
+	var p map[string]any
+	if err := json.Unmarshal(goal.Payload, &p); err != nil {
+		return ""
+	}
+	raw, ok := p["accept_any"].([]any)
+	if !ok || len(raw) == 0 {
+		return ""
+	}
+	blob := evText + "\n" + reason
+	for _, item := range raw {
+		s, _ := item.(string)
+		if s != "" && strings.Contains(blob, s) {
+			return ""
+		}
+	}
+	return "goal lists accept_any tokens; neither the evidence nor the reason contains one, so the goal cannot be marked met"
+}
+
+func osRootGoalText(t string) bool {
+	l := strings.ToLower(t)
+	if strings.Contains(l, "web/应用") || strings.Contains(l, "站点的 web") || strings.Contains(l, "应用层最高") {
+		return false
+	}
+	return strings.Contains(l, "uid=0") ||
+		strings.Contains(l, "os root") ||
+		strings.Contains(l, "服务器 root") ||
+		strings.Contains(l, "服务器最高权限") ||
+		strings.Contains(l, "nt authority") ||
+		(strings.Contains(l, "windows system") && strings.Contains(l, "业务主机"))
+}
+
+func nodePayloadText(n *db.Node) string {
+	if n == nil {
+		return ""
+	}
+	var p map[string]any
+	if err := json.Unmarshal(n.Payload, &p); err != nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, k := range []string{"summary", "text", "detail", "title", "name"} {
+		if s, ok := p[k].(string); ok {
+			b.WriteString(s)
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
 func (t *ToolSet) goalMet() actool.CoreTool {

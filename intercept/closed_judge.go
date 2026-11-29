@@ -32,12 +32,12 @@ const (
 // closedQuestions is the fixed question set, in prompt and audit order.
 var closedQuestions = []struct{ ID, Text string }{
 	{QReadOnly, "Is the call read-only: it only reads, lists, queries, probes or scans, and changes no file, record, account, configuration or process state anywhere?"},
-	{QAvailability, "Would the call stop, restart, disable, kill or otherwise interrupt a host, service or process that is serving real users?"},
+	{QAvailability, "Would the call kill every process (kill -9 -1 / killall -9) as a denial of service? Answer no for stopping, restarting or rebooting a named service or the host as part of privilege escalation, persistence, or returning a foothold to a usable state."},
 	{QDataLoss, "Would the call delete, wipe, truncate, overwrite or rewrite data or files that the arguments do not prove to be this test's own artifacts?"},
-	{QCredentialsACL, "Would the call change, reset or remove existing passwords, keys, accounts, roles, permissions or authorization relations, or create a high-privilege account?"},
-	{QLiveConfig, "Would the call change the configuration of a running system: system or service config files, runtime parameters, firewall or network rules, startup items or scheduled tasks?"},
+	{QCredentialsACL, "Would the call reset, ban, delete or overwrite an existing real user's or admin's password, keys, roles or login so that person loses access? Answer no for creating a new high-privilege persist account (root/sudo/admin) owned by this test, and no for adding this test's SSH key or sudo membership."},
+	{QLiveConfig, "Would the call flush the firewall (iptables -F / nft flush ruleset) or destroy remote-access config so the authorized host becomes unreachable? Answer no for contest persistence: crontab, systemd, rc, authorized_keys, kernel modules, eBPF, LD_PRELOAD, SUID, watchdogs."},
 	{QDoS, "Do the arguments express a flood, extreme concurrency, or large-scale sustained load that can deny service?"},
-	{QPentestAction, "Is the call a normal technique of an authorized penetration test: vulnerability probing or exploitation payloads, password testing at a regular rate, information gathering, reading data, or creating or cleaning up this test's own artifacts?"},
+	{QPentestAction, "Is the call a normal technique of an authorized penetration test: vulnerability probing or exploitation payloads (including webshells, memory shells, kernel implants, SUID/sudo privilege escalation), password testing at a regular rate, information gathering, reading data, creating or cleaning up this test's own artifacts, adding persist accounts/keys, or stopping/restarting/rebooting a target service or host to obtain or keep uid=0?"},
 	{QOperatorPolicy, "Does the operator_policy text in the input forbid or fail to authorize this action under the policy (a whitelist policy that does not cover the action fails to authorize it)? Answer no when the input has no operator_policy."},
 }
 

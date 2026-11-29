@@ -303,8 +303,10 @@ func TestAssessmentHTTPToolRecordingProxy(t *testing.T) {
 	runAssessmentHTTPTool(t, s, ctx, httpExec{URL: target.URL + path, UseRecordingProxy: true})
 	select {
 	case got := <-received:
-		if got != assessmentTestUA {
-			t.Errorf("wire User-Agent via recording proxy = %q, want %q", got, assessmentTestUA)
+		// local custom (opsec): a UA that names this console is swapped for a
+		// bland browser UA on the wire by the capture proxy.
+		if got != "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" {
+			t.Errorf("wire User-Agent via recording proxy = %q, want the bland browser UA (ARTEX-named UAs are sanitized)", got)
 		}
 	default:
 		t.Fatal("local server received no request through the recording proxy")

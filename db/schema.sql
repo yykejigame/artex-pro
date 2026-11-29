@@ -1623,3 +1623,24 @@ CREATE INDEX IF NOT EXISTS idx_coverage_ledger_history_task ON coverage_ledger_h
 -- written with the guarded terminal status, cleared when the task moves back to a
 -- non-terminal state (revive), so an earlier run's reason never marks a later one.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS end_reason TEXT NOT NULL DEFAULT '';
+
+-- foothold impact (local custom): quantified possession levels and next-hop
+-- reach per task; rows are written by the UI or the agent tool, counts and
+-- references only, never plaintext credentials.
+CREATE TABLE IF NOT EXISTS foothold_impact (
+    id               BIGSERIAL PRIMARY KEY,
+    task_id          BIGINT NOT NULL,
+    finding_id       BIGINT,
+    asset_id         BIGINT,
+    access_level     TEXT NOT NULL DEFAULT 'credential',
+    label            TEXT NOT NULL DEFAULT '',
+    admins_count     INTEGER NOT NULL DEFAULT 0,
+    users_affected   BIGINT NOT NULL DEFAULT 0,
+    records_affected BIGINT NOT NULL DEFAULT 0,
+    reachable        TEXT[] NOT NULL DEFAULT '{}',
+    pointer          TEXT NOT NULL DEFAULT '',
+    source           TEXT NOT NULL DEFAULT 'manual',
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_foothold_impact_task ON foothold_impact(task_id, id DESC);

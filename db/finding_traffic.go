@@ -414,6 +414,17 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id must be an intent of this task (intents of associated tasks are read-only)")
 		}
 	}
+	// privilege ceiling (local): only the first finding of a defect class is
+	// kept; a synonymous finding is refused in code, not just in the prompt.
+	if in.TaskID > 0 {
+		held, err := admissionFindingsTx(tx, in.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		if _, reason := RejectFinding(held, strings.TrimSpace(in.VulnClass+" "+in.Name+" "+in.Summary)); reason != "" {
+			return nil, errors.New(reason)
+		}
+	}
 	// The severity comes from the model as free text. Store the canonical level
 	// ("High" -> "high"): the severity counters and the min_severity filter of
 	// the notification channels compare it exactly.

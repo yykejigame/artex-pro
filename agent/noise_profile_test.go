@@ -52,7 +52,8 @@ func TestRenderNoiseProfileTable(t *testing.T) {
 
 // The default must stay identical: with no profile the block is empty and none of
 // the prompts that can launch Bash gains any text. Pure orchestration prompts
-// (mainagent, auto) have no Bash/WebFetch and omit the scanner noise block.
+// (auto) has no Bash/WebFetch and omits the scanner noise block; mainagent is
+// executable in this tree (local custom) and does carry it.
 func TestPromptBuildersNoiseBlock(t *testing.T) {
 	builders := map[string]func() string{
 		"planner": func() string { return plannerSystem("goal", "/data", "/work") },
@@ -61,8 +62,9 @@ func TestPromptBuildersNoiseBlock(t *testing.T) {
 		"chat":    func() string { return chatSystem("assistant", "/data", "/work") },
 	}
 	orchestrators := map[string]func() string{
-		"mainagent": func() string { return mainAgentSystem("goal", "/data", "/work") },
-		"auto":      func() string { return chatSystem("auto", "/data", "/work") },
+		// mainagent is executable in this tree (local custom: default tools +
+		// WebFetch + BashEnv), so it carries the noise block like the worker.
+		"auto": func() string { return chatSystem("auto", "/data", "/work") },
 	}
 	prev := egress.CurrentProfile()
 	t.Cleanup(func() { egress.SetProfile(prev) })

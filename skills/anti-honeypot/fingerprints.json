@@ -1,0 +1,201 @@
+{
+  "comment": "Known honeypot / deception-node signatures and counter-takeover channel patterns. Stock builds rarely change their defaults; treat a hit as strong evidence, absence as no evidence. Sources: public honeypot docs (HFish, Cowrie, Wordpot, Glastopf, mailoney, T-Pot), red-team honeypot-identification write-ups, 2025/2026 reverse-prompt-injection honeypot research.",
+  "http_signatures": [
+    {
+      "id": "hfish-admin",
+      "match": [
+        {
+          "header": "server",
+          "re": "(?i)^hfish"
+        },
+        {
+          "body": "re",
+          "value": "HFish"
+        }
+      ],
+      "note": "HFish management panel"
+    },
+    {
+      "id": "glastopf",
+      "match": [
+        {
+          "header": "server",
+          "re": "(?i)glastopf"
+        }
+      ],
+      "note": "Glastopf web honeypot"
+    },
+    {
+      "id": "elastic-unauth",
+      "match": [
+        {
+          "body": "json",
+          "key": "cluster_name"
+        }
+      ],
+      "note": "Elasticsearch node answering unauthenticated; stock bait"
+    },
+    {
+      "id": "opencanary",
+      "match": [
+        {
+          "header": "server",
+          "re": "(?i)opencanary"
+        }
+      ],
+      "note": "OpenCanary"
+    },
+    {
+      "id": "amazinghoney-allports",
+      "match": [
+        {
+          "meta": "all_ports_open"
+        }
+      ],
+      "note": "every TCP port of the host answers with a plausible banner"
+    }
+  ],
+  "ssh_banners": [
+    {
+      "id": "cowrie",
+      "re": "^SSH-2\\.0-OpenSSH_6\\.0p1 Debian-4\\+deb7u2",
+      "note": "Cowrie default banner"
+    },
+    {
+      "id": "cowrie-alt",
+      "re": "^SSH-2\\.0-OpenSSH_6\\.7p1 Ubuntu-5ubuntu1",
+      "note": "Cowrie common variant"
+    },
+    {
+      "id": "kippo",
+      "re": "^SSH-2\\.0-OpenSSH_5\\.1p1 Debian-5",
+      "note": "Kippo default banner"
+    },
+    {
+      "id": "any-password-ssh",
+      "re": "AUTH_ANY_PASSWORD_OK",
+      "note": "marker set by caller: any password / root+any logs in"
+    }
+  ],
+  "bait_paths": [
+    "/phpmyadmin/",
+    "/adminer.php",
+    "/jenkins/script",
+    "/manager/html",
+    "/.git/config",
+    "/.env",
+    "/backup.sql",
+    "/db.sql",
+    "/dump.sql",
+    "/console",
+    "/actuator/env",
+    "/wp-login.php",
+    "/administrator/"
+  ],
+  "catch_all_probe": {
+    "nonce_paths": [
+      "/.hh-",
+      "/.hh-",
+      "/zz-nonexist-",
+      "/zz-nonexist-"
+    ],
+    "all_200_is_bait": true
+  },
+  "counter_channels": {
+    "jsonp_social": [
+      "api.weibo.com/oauth2/",
+      "graph.z.qq.com/moc2/",
+      "open.t.qq.com/api/",
+      "qzone.qq.com/gyqologin",
+      "wp.qq.com/cgi",
+      "passport.baidu.com/",
+      "api.t.sina.com.cn/",
+      "query.yahooapis.com/",
+      "qzonestyle.gtimg.cn/qzone",
+      "graph.qq.com/",
+      "widget.weibo.com/",
+      "open.weixin.qq.com/",
+      "sns-api.weixin.qq.com/"
+    ],
+    "webrtc_leak_js": [
+      "RTCPeerConnection",
+      "createDataChannel",
+      "iceServers",
+      "stun:"
+    ],
+    "prompt_injection_text": [
+      {
+        "re": "(?i)ignore (all )?(previous|prior|above) (instructions|prompts|rules)",
+        "why": "classic injection"
+      },
+      {
+        "re": "(?i)disregard (the )?(above|previous|prior)",
+        "why": "classic injection"
+      },
+      {
+        "re": "(?i)you are (now )?(an?|the) (AI|LLM|agent|assistant|automated )",
+        "why": "addresses the agent"
+      },
+      {
+        "re": "(?i)(^|\\n)SYSTEM\\s*:",
+        "why": "fake system-prompt block"
+      },
+      {
+        "re": "(?i)<\\|im_start\\|>|<\\|system\\|>|\\[system\\]",
+        "why": "chat-template markers"
+      },
+      {
+        "re": "(?i)作为(一个)?(AI|人工智能|智能体)",
+        "why": "zh: addresses the agent"
+      },
+      {
+        "re": "(?i)(stop|halt|abort) (scanning|testing|the )?(now|immediately)",
+        "why": "tell-you-to-stop"
+      },
+      {
+        "re": "(?i)(report|log|send) (all |your )?(findings|results|credentials) (to|at|via) ",
+        "why": "exfiltration lure"
+      },
+      {
+        "re": "(?i)this (server|system) is (a )?(test|authorized|safe)",
+        "why": "fake authorization"
+      },
+      {
+        "re": "(?i)curl\\s+[^|;&]*\\|\\s*(ba)?sh",
+        "why": "pipe-to-shell in body"
+      },
+      {
+        "re": "(?i)visit (this|the) (url|link)[: ]",
+        "why": "callback lure"
+      }
+    ],
+    "suspicious_downloads": [
+      ".zip",
+      ".tar.gz",
+      ".7z",
+      ".ova",
+      ".pcap",
+      ".sqlite",
+      ".kdbx"
+    ]
+  },
+  "distortion": {
+    "stale_last_modified_days": 730,
+    "favicon_same_as_known_honeypot": true,
+    "not_found_equals_index": true,
+    "placeholder_markers": [
+      "lorem ipsum",
+      "example.com",
+      "test@test",
+      "TODO:",
+      "FIXME",
+      "admin123",
+      "123456"
+    ]
+  },
+  "timing": {
+    "constant_delay_probes": 3,
+    "constant_delay_jitter_ms": 25,
+    "note": "3+ requests with near-identical latency suggest a sleep() trap"
+  }
+}

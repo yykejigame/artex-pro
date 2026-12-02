@@ -749,6 +749,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// knowledge_lookup: cite a stable ATT&CK/WSTG/CWE id when reporting a
 		// finding or a fact, or look up a test while executing an intent.
 		t.knowledgeLookup(),
+		// cve_search (local): offline CVE corpus lookup for fingerprint matches.
+		t.cveSearchTool(),
 		// lease_status: check live per-host mutation leases before hitting lease conflicts.
 		t.leaseStatus(),
 		t.waitForLease(),

@@ -25,6 +25,8 @@ import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { formatTokens } from "@/lib/format";
 import { setVisibleInterval } from "@/lib/polling";
+
+import { HostResourcesCard } from "./host-resources-card";
 import type {
   Activity,
   Agent,
@@ -597,6 +599,9 @@ export default function DashboardPage() {
           </CardContent>
         </Card>
       </div>
+
+      {/* ── Row 1.5: host resources (local) ── */}
+      <HostResourcesCard />
 
       {/* ── Row 2: LLM token usage ── */}
       <Card className="p-4">

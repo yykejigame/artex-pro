@@ -47,6 +47,13 @@ import type {
   FootholdAccessLevel,
   FootholdImpact,
   FootholdSummary,
+  CveSearchResp,
+  CveSpec,
+  CveStats,
+  CleanupResult,
+  HostMetrics,
+  MaintenanceUsage,
+  FootholdOverview,
   FindingRetest,
   FindingReportState,
   FindingStats,
@@ -549,6 +556,26 @@ export const api = {
     del<{ ok: boolean }>(`/tasks/${id}/foothold/impact/${impactId}`),
   expandFoothold: (id: string, kind: string, value: string, reason?: string) =>
     post<TaskScopeRow>(`/tasks/${id}/foothold/expand`, { kind, value, reason }),
+
+  // ── M1 local: CVE corpus / maintenance / host metrics / foothold overview ──
+  cveSearch: (q: string, vendor?: string, year?: number, limit?: number) => {
+    const p = new URLSearchParams({ q });
+    if (vendor) p.set("vendor", vendor);
+    if (year) p.set("year", String(year));
+    if (limit) p.set("limit", String(limit));
+    return get<CveSearchResp>(`/cve/search?${p.toString()}`);
+  },
+  cveStats: () => get<CveStats>("/cve/stats"),
+  cveUpdate: (years?: string) =>
+    post<{ started: boolean; repo_dir: string }>(`/cve/update${years ? `?years=${encodeURIComponent(years)}` : ""}`),
+  maintenanceUsage: (refresh?: boolean) => get<MaintenanceUsage>(`/maintenance/usage${refresh ? "?refresh=1" : ""}`),
+  maintenanceCleanup: (task_ids: number[], older_than_days: number | undefined, dry_run: boolean) =>
+    post<CleanupResult>("/maintenance/cleanup", { task_ids, older_than_days, dry_run }),
+  hostMetrics: () => get<HostMetrics>("/host/metrics"),
+  llmUsageSummary: (range: string) => get<{ range: string; total: { calls: number; input: number; output: number; cache_read: number; cache_write: number; cache_hit_rate: number } }>(
+    `/llm/usage/summary?range=${encodeURIComponent(range)}`,
+  ),
+  footholdOverview: (limit?: number) => get<FootholdOverview>(`/foothold/overview${limit ? `?limit=${limit}` : ""}`),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 

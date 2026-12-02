@@ -813,6 +813,16 @@ func (s *Server) Handler() http.Handler {
 	s.registerSideRoutes(mux)
 	s.registerSharedBrowserRoutes(mux)
 	s.registerAgentAPI(mux)
+	// local: CVE corpus endpoints + the global store the worker tool reads
+	agent.SetGlobalCVEStore(s.m.pg)
+	mux.HandleFunc("GET /api/cve/search", s.cveSearch)
+	mux.HandleFunc("GET /api/cve/stats", s.cveStats)
+	mux.HandleFunc("POST /api/cve/update", s.cveUpdate)
+	mux.HandleFunc("GET /api/maintenance/usage", s.maintenanceUsage)
+	mux.HandleFunc("POST /api/maintenance/cleanup", s.maintenanceCleanup)
+	mux.HandleFunc("GET /api/host/metrics", s.hostMetrics)
+	mux.HandleFunc("GET /api/llm/usage/summary", s.llmUsageSummary)
+	mux.HandleFunc("GET /api/foothold/overview", s.footholdOverview)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

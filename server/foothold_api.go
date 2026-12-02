@@ -21,12 +21,21 @@ func (s *Server) footholdSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
-
-	// findings → minimal view + asset id set
-	fs, _, err := s.m.pg.ListFindingsPage(db.FindingFilter{TaskID: t.ID}, 1, 2000)
+	sum, err := s.footholdCompute(t, taskID)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
+	}
+	writeJSON(w, 200, sum)
+}
+
+// footholdCompute is the shared per-task kernel: findings + assets + scope +
+// impacts -> FootholdSummary. Used by the per-task endpoint and the overview.
+func (s *Server) footholdCompute(t *Task, taskID int64) (db.FootholdSummary, error) {
+	// findings -> minimal view + asset id set
+	fs, _, err := s.m.pg.ListFindingsPage(db.FindingFilter{TaskID: t.ID}, 1, 2000)
+	if err != nil {
+		return db.FootholdSummary{}, err
 	}
 	ff := make([]db.FootholdFinding, 0, len(fs))
 	aidSet := map[int64]bool{}
@@ -70,10 +79,59 @@ func (s *Server) footholdSummary(w http.ResponseWriter, r *http.Request) {
 
 	impacts, err := s.m.pg.ListFootholdImpacts(taskID)
 	if err != nil {
+		return db.FootholdSummary{}, err
+	}
+	return db.BuildFootholdSummary(ff, assets, scopeValues, impacts), nil
+}
+
+// GET /api/foothold/overview?limit=150 — cross-task foothold aggregation
+// (local custom): one row per recent task with its possession headline.
+func (s *Server) footholdOverview(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 300 {
+		limit = 150
+	}
+	tasks, err := s.m.pg.ListTasks()
+	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, db.BuildFootholdSummary(ff, assets, scopeValues, impacts))
+	type row struct {
+		TaskID            int64  `json:"task_id"`
+		Name              string `json:"name"`
+		Status            string `json:"status"`
+		TopLevel          string `json:"top_level"`
+		AdminsCompromised int    `json:"admins_compromised"`
+		Compromised       int    `json:"compromised_assets"`
+		Findings          int    `json:"finding_count"`
+		UsersAffected     int64  `json:"users_affected"`
+		RecordsAffected   int64  `json:"records_affected"`
+	}
+	rows := []row{}
+	totals := map[string]int{}
+	count := 0
+	for i := len(tasks) - 1; i >= 0 && count < limit; i-- {
+		dt := tasks[i]
+		count++
+		t, ok := s.m.Task(strconv.FormatInt(dt.ID, 10))
+		if !ok {
+			continue
+		}
+		r := row{TaskID: dt.ID, Name: dt.Name, Status: t.Status}
+		if sum, err := s.footholdCompute(t, dt.ID); err == nil {
+			r.TopLevel = sum.TopLevel
+			r.AdminsCompromised = sum.AdminsCompromised
+			r.Compromised = len(sum.CompromisedAssets)
+			r.Findings = sum.FindingCount
+			r.UsersAffected = sum.UsersAffected
+			r.RecordsAffected = sum.RecordsAffected
+			if sum.TopLevel != "" {
+				totals[sum.TopLevel]++
+			}
+		}
+		rows = append(rows, r)
+	}
+	writeJSON(w, 200, map[string]any{"tasks": rows, "totals": totals})
 }
 
 // footholdRecordImpact POST /api/tasks/{id}/foothold/impact

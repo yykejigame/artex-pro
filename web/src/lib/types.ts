@@ -2029,3 +2029,106 @@ export interface FootholdSummary {
   impacts: FootholdImpact[];
   findings: Record<number, FootholdFindingBrief>;
 }
+
+// ── M1 local additions: CVE corpus / maintenance / host metrics / foothold overview ──
+
+export interface CveSpec {
+  cve_id: string;
+  year: number;
+  vendor: string;
+  product: string;
+  description: string;
+  refs: string[];
+}
+
+export interface CveYearStat {
+  year: number;
+  count: number;
+}
+
+export interface CveImportState {
+  running: boolean;
+  started: string | null;
+  finished: string | null;
+  imported: number;
+  skipped: number;
+  error: string;
+  repo_dir: string;
+}
+
+export interface CveStats {
+  total: number;
+  updated_at: string;
+  year_counts: CveYearStat[];
+  import: CveImportState;
+}
+
+export interface CveSearchResp {
+  results: CveSpec[];
+  returned: number;
+}
+
+export interface MaintenanceTaskUsage {
+  task_id: number;
+  name: string;
+  status: string;
+  pinned: boolean;
+  dir_bytes: number;
+  artifact_bytes: number;
+  files: number;
+  oldest_mtime: string;
+  newest_mtime: string;
+}
+
+export interface MaintenanceUsage {
+  tasks: MaintenanceTaskUsage[];
+  total: number;
+  artifact_bytes: number;
+  cached_at: string;
+}
+
+export interface CleanupItem {
+  task_id: number;
+  removed: string[];
+  freed_bytes: number;
+}
+
+export interface CleanupResult {
+  dry_run: boolean;
+  items: CleanupItem[];
+  freed_bytes: number;
+  cutoff: string;
+}
+
+export interface HostMetrics {
+  hostname?: string;
+  platform?: string;
+  uptime_seconds?: number;
+  cpu_percent?: number;
+  cpu_cores?: number;
+  mem_total?: number;
+  mem_used?: number;
+  mem_percent?: number;
+  disk_path?: string;
+  disk_total?: number;
+  disk_used?: number;
+  disk_percent?: number;
+  ts: number;
+}
+
+export interface FootholdOverviewRow {
+  task_id: number;
+  name: string;
+  status: string;
+  top_level: string;
+  admins_compromised: number;
+  compromised_assets: number;
+  finding_count: number;
+  users_affected: number;
+  records_affected: number;
+}
+
+export interface FootholdOverview {
+  tasks: FootholdOverviewRow[];
+  totals: Record<string, number>;
+}

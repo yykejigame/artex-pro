@@ -8,6 +8,8 @@ import {
   ClipboardList,
   FolderOpen,
   FolderSync,
+  Database,
+  Flag,
   Globe,
   LayoutDashboard,
   type LucideIcon,
@@ -22,6 +24,7 @@ import {
   Sparkles,
   Target,
   Terminal,
+  Trash2,
   Wrench,
 } from "lucide-react";
 
@@ -74,6 +77,8 @@ export const sidebarItems: NavGroup[] = [
       { id: "chat", title: t("Chat"), url: "/chat", icon: MessageSquare },
       { id: "tasks", title: t("Tasks"), url: "/function/tasks", icon: Target },
       { id: "findings", title: t("Findings"), url: "/function/findings", icon: Bug },
+      { id: "foothold", title: t("Foothold"), url: "/function/foothold", icon: Flag },
+      { id: "cve-corpus", title: t("CVE Corpus"), url: "/function/cve-corpus", icon: Database },
       { id: "traffic", title: t("Traffic"), url: "/function/traffic", icon: Activity },
       { id: "browser", title: t("Browser"), url: "/function/browser", icon: Globe },
       { id: "commands", title: t("Tool Execution"), url: "/function/commands", icon: Terminal },
@@ -98,6 +103,7 @@ export const sidebarItems: NavGroup[] = [
       { id: "asset-intercept", title: t("Asset Interception"), url: "/system/intercept/assets", icon: Ban },
       { id: "approvals", title: t("Approval Records"), url: "/system/intercept/approvals", icon: ClipboardList },
       { id: "logs", title: t("Logs"), url: "/system/logs", icon: ScrollText },
+      { id: "maintenance", title: t("Cleanup"), url: "/system/maintenance", icon: Trash2 },
       { id: "settings", title: t("System Settings"), url: "/system/settings", icon: Settings2 },
     ],
   },

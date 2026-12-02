@@ -613,6 +613,9 @@ export const api = {
   shellsList: () => get<{ shells: Shell[] }>("/shells").then((r) => arr(r.shells)),
   shellCheck: (id: number) => post<ShellCheckResp>(`/shells/${id}/check`),
   shellDelete: (id: number) => del<{ ok: boolean }>(`/shells/${id}`),
+  shellExec: (id: number, cmd: string) => post<{ output: string; alive: boolean; http_code?: number }>(`/shells/${id}/exec`, { cmd }),
+  shellDeployPlan: (b: { task_id: number; url_base: string; filename: string; template: string }) =>
+    post<{ id: number; key: string; trigger: string; filename: string; content_b64: string; commands: Record<string, string> }>("/shells/deploy-plan", b),
   persistList: () => get<{ items: Persistence[] }>("/persist").then((r) => arr(r.items)),
   persistReport: (id: number, status: string) => post<{ ok: boolean }>(`/persist/${id}/report`, { status }),
   persistDelete: (id: number) => del<{ ok: boolean }>(`/persist/${id}`),

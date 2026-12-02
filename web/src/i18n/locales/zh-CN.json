@@ -2891,5 +2891,17 @@
   "Targets": "目标",
   "No reuse pattern observed yet.": "暂未观察到复用模式。",
   "No IP assets discovered yet.": "还没有发现 IP 资产。",
-  "Shells": "Shell"
+  "Shells": "Shell",
+  "shells the workers landed on in-scope targets — inventory, liveness, deploy wizard and remote exec.": "worker 在授权目标上拿到的 shell——台账、探活、投放向导与远程执行。",
+  "Deploy wizard": "投放向导",
+  "Deploy plan": "投放方案",
+  "task id": "任务 ID",
+  "filename": "文件名",
+  "Generate": "生成",
+  "trigger": "触发地址",
+  "copy": "复制",
+  "Download shell file": "下载 shell 文件",
+  "exec": "执行",
+  "run": "运行",
+  "No shells registered — use the deploy wizard, or workers register what they land via shell_register.": "还没有登记的 shell——用投放向导，或由 worker 通过 shell_register 登记。"
 }

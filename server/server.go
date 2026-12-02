@@ -849,6 +849,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/shells", s.shellsCreate)
 	mux.HandleFunc("DELETE /api/shells/{id}", s.shellsDelete)
 	mux.HandleFunc("POST /api/shells/{id}/check", s.shellsCheck)
+	mux.HandleFunc("POST /api/shells/deploy-plan", s.shellDeployPlan)
+	mux.HandleFunc("POST /api/shells/{id}/exec", s.shellExec)
 	mux.HandleFunc("GET /api/persist", s.persistList)
 	mux.HandleFunc("POST /api/persist", s.persistCreate)
 	mux.HandleFunc("DELETE /api/persist/{id}", s.persistDelete)

@@ -2218,6 +2218,7 @@ export interface Shell {
   username: string;
   kind: string;
   conn_ref: string;
+  secret?: string;
   status: string;
   last_check?: string | null;
   notes: string;

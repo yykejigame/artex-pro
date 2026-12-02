@@ -16,6 +16,7 @@ type Shell struct {
 	Username  string     `json:"username"`
 	Kind      string     `json:"kind"`
 	ConnRef   string     `json:"conn_ref"`
+	Secret    string     `json:"secret,omitempty"`
 	Status    string     `json:"status"`
 	LastCheck *time.Time `json:"last_check,omitempty"`
 	Notes     string     `json:"notes"`
@@ -40,11 +41,11 @@ type Persistence struct {
 
 func (d *DB) CreateShell(ctx context.Context, s Shell) (Shell, error) {
 	var out Shell
-	err := d.QueryRowContext(ctx, `INSERT INTO shells(task_id, host, username, kind, conn_ref, status, notes)
-VALUES($1,$2,$3,$4,$5,COALESCE(NULLIF($6,''),'unknown'),$7)
-RETURNING id, task_id, host, username, kind, conn_ref, status, last_check, notes, created_at, updated_at`,
-		s.TaskID, s.Host, s.Username, s.Kind, s.ConnRef, s.Status, s.Notes).
-		Scan(&out.ID, &out.TaskID, &out.Host, &out.Username, &out.Kind, &out.ConnRef, &out.Status, &out.LastCheck, &out.Notes, &out.CreatedAt, &out.UpdatedAt)
+	err := d.QueryRowContext(ctx, `INSERT INTO shells(task_id, host, username, kind, conn_ref, secret, status, notes)
+VALUES($1,$2,$3,$4,$5,$6,COALESCE(NULLIF($7,''),'unknown'),$8)
+RETURNING id, task_id, host, username, kind, conn_ref, secret, status, last_check, notes, created_at, updated_at`,
+		s.TaskID, s.Host, s.Username, s.Kind, s.ConnRef, s.Secret, s.Status, s.Notes).
+		Scan(&out.ID, &out.TaskID, &out.Host, &out.Username, &out.Kind, &out.ConnRef, &out.Secret, &out.Status, &out.LastCheck, &out.Notes, &out.CreatedAt, &out.UpdatedAt)
 	return out, err
 }
 
@@ -52,7 +53,7 @@ func (d *DB) ListShells(ctx context.Context, limit int) ([]Shell, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := d.QueryContext(ctx, `SELECT id, task_id, host, username, kind, conn_ref, status, last_check, notes, created_at, updated_at
+	rows, err := d.QueryContext(ctx, `SELECT id, task_id, host, username, kind, conn_ref, secret, status, last_check, notes, created_at, updated_at
 FROM shells ORDER BY id DESC LIMIT ` + itoa(int64(limit)))
 	if err != nil {
 		return nil, err
@@ -61,7 +62,7 @@ FROM shells ORDER BY id DESC LIMIT ` + itoa(int64(limit)))
 	out := []Shell{}
 	for rows.Next() {
 		var s Shell
-		if err := rows.Scan(&s.ID, &s.TaskID, &s.Host, &s.Username, &s.Kind, &s.ConnRef, &s.Status, &s.LastCheck, &s.Notes, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.TaskID, &s.Host, &s.Username, &s.Kind, &s.ConnRef, &s.Secret, &s.Status, &s.LastCheck, &s.Notes, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

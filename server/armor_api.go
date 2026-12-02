@@ -177,6 +177,7 @@ func (s *Server) armorGetConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	st.Builtin = int64(agent.ArmorBuiltinCount())
 	writeJSON(w, 200, map[string]any{
 		"enabled":        cfg.Enabled,
 		"statement_on":   cfg.StatementOn,

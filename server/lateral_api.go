@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
@@ -193,10 +194,30 @@ func (s *Server) persistReport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "status": body.Status})
 }
 
+// lateralCache memoizes the overview: the board polls every 20s and each
+// build runs ~450 queries (150 per-task foothold kernels), which would
+// otherwise steal connections from live workers.
+var lateralCache struct {
+	mu   sync.Mutex
+	at   time.Time
+	body []byte
+}
+
 // GET /api/lateral/overview — the internal-ops board (local custom):
 // subnet cards from the global asset graph, credential reuse references,
 // and the shell/persistence counters.
 func (s *Server) lateralOverview(w http.ResponseWriter, r *http.Request) {
+	if !r.URL.Query().Has("refresh") {
+		lateralCache.mu.Lock()
+		if len(lateralCache.body) > 0 && time.Since(lateralCache.at) < time.Minute {
+			body := lateralCache.body
+			lateralCache.mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+			return
+		}
+		lateralCache.mu.Unlock()
+	}
 	ctx := r.Context()
 	rows, err := s.m.pg.Query(`SELECT id, COALESCE(ip,''), COALESCE(domain,''), COALESCE(url,''), type FROM assets WHERE COALESCE(ip,'') <> '' OR COALESCE(domain,'') <> '' LIMIT 20000`)
 	if err != nil {
@@ -283,7 +304,7 @@ func (s *Server) lateralOverview(w http.ResponseWriter, r *http.Request) {
 	creds, _ := s.m.pg.LateralCredentials(ctx, 100)
 	shells, _ := s.m.pg.ListShells(ctx, 0)
 	pers, _ := s.m.pg.ListPersistences(ctx, 0)
-	writeJSON(w, 200, map[string]any{
+	payload := map[string]any{
 		"subnets":           cardList,
 		"credentials":       creds,
 		"shells_total":      len(shells),
@@ -291,7 +312,13 @@ func (s *Server) lateralOverview(w http.ResponseWriter, r *http.Request) {
 		"persist_total":     len(pers),
 		"persist_active":    countP(pers, "active"),
 		"persist_removed":   countP(pers, "removed"),
-	})
+	}
+	body, _ := json.Marshal(payload)
+	lateralCache.mu.Lock()
+	lateralCache.body, lateralCache.at = body, time.Now()
+	lateralCache.mu.Unlock()
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(body)
 }
 
 func countBy[T any](items []T, get func(T) string, want string) int {

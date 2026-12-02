@@ -203,8 +203,11 @@ func (s *Server) maintenanceCleanup(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "task "+strconv.FormatInt(id, 10)+" is pinned")
 			return
 		}
-		if st := t.Status; st == "running" || t.Paused || t.Queued {
-			writeErr(w, 400, "task "+strconv.FormatInt(id, 10)+" is "+st+" or active")
+		// status: the persisted column lags the runtime state (a live task can
+		// read "created"); judge by the derived lifecycle, and only allow the
+		// three terminal states to be cleaned.
+		if lc := s.resolvedTaskStatus(t); !isTerminalStatus(lc) {
+			writeErr(w, 400, "task "+strconv.FormatInt(id, 10)+" is "+lc+" (only finished tasks can be cleaned)")
 			return
 		}
 		taskDir := filepath.Join(tasksRoot, strconv.FormatInt(id, 10))

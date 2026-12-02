@@ -55,17 +55,17 @@ export default function ArmorPage() {
   const load = React.useCallback(async () => {
     try {
       const [c, r, s, p, prof] = await Promise.all([
-        fetch("/api/armor/config", { headers: authHeader() }).then((res) => res.json()),
-        fetch("/api/armor/rules", { headers: authHeader() }).then((res) => res.json()),
-        fetch("/api/armor/samples?limit=30", { headers: authHeader() }).then((res) => res.json()),
-        fetch("/api/armor/presets", { headers: authHeader() }).then((res) => res.json()),
+        api.armorGetConfig(),
+        api.armorRules(),
+        api.armorSamples(30),
+        api.armorPresets(),
         api.llmProfiles().catch(() => []),
       ]);
       setCfg(c);
       setStatement(c.statement_text ?? "");
-      setRules(r.rules ?? []);
-      setSamples(s.samples ?? []);
-      setPresets(p.presets ?? []);
+      setRules(r);
+      setSamples(s);
+      setPresets(p);
       setProfiles((prof ?? []).map((x: LLMProfile) => ({ id: Number(x.id), name: x.name })));
     } catch (err) {
       setNote((err as Error).message);
@@ -76,20 +76,11 @@ export default function ArmorPage() {
     void load();
   }, [load]);
 
-  function authHeader(): Record<string, string> {
-    return { "Content-Type": "application/json" };
-  }
-
   async function saveConfig(patch: Record<string, unknown>) {
     setBusy(true);
     setNote("");
     try {
-      const res = await fetch("/api/armor/config", {
-        method: "POST",
-        headers: authHeader(),
-        body: JSON.stringify(patch),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await api.armorSetConfig(patch);
       await load();
     } catch (err) {
       setNote((err as Error).message);
@@ -101,12 +92,7 @@ export default function ArmorPage() {
   async function addRule() {
     if (!newRule.pattern.trim() || !newRule.replacement.trim()) return;
     try {
-      const res = await fetch("/api/armor/rules", {
-        method: "POST",
-        headers: authHeader(),
-        body: JSON.stringify(newRule),
-      });
-      if (!res.ok) throw new Error(await res.text());
+      await api.armorAddRule(newRule.pattern, newRule.replacement);
       setNewRule({ pattern: "", replacement: "" });
       await load();
     } catch (err) {
@@ -115,18 +101,13 @@ export default function ArmorPage() {
   }
 
   async function delRule(id: number) {
-    await fetch(`/api/armor/rules/${id}`, { method: "DELETE", headers: authHeader() });
+    await api.armorDeleteRule(id);
     await load();
   }
 
   async function preview() {
     try {
-      const res = await fetch("/api/armor/preview", {
-        method: "POST",
-        headers: authHeader(),
-        body: JSON.stringify({ text: previewIn }),
-      });
-      const d = await res.json();
+      const d = await api.armorPreview(previewIn);
       setPreviewOut(d.rewritten ?? "");
     } catch (err) {
       setNote((err as Error).message);
@@ -134,11 +115,7 @@ export default function ArmorPage() {
   }
 
   async function savePreset(layer: number, content: string) {
-    await fetch("/api/armor/presets", {
-      method: "POST",
-      headers: authHeader(),
-      body: JSON.stringify({ layer, name: presets.find((p) => p.layer === layer)?.name ?? "layer", content }),
-    });
+    await api.armorSavePreset({ layer, name: presets.find((p) => p.layer === layer)?.name ?? "layer", content });
     setNote(t("preset saved"));
   }
 

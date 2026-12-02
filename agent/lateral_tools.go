@@ -53,6 +53,7 @@ func (t *ToolSet) shellRegisterTool() actool.CoreTool {
 			"username": str("account the shell runs as (empty if unknown)"),
 			"kind":     map[string]any{"type": "string", "enum": []string{"webshell", "ssh", "session", "other"}, "description": "shell kind"},
 			"conn_ref": str("reference: webshell URL, or host:port + key path note for SSH (no secrets)"),
+			"secret":   str("webshell only: the key/secret guarding the shell URL (enables server-side exec)"),
 			"notes":    str("free context, e.g. how it was obtained"),
 		}, "host", "kind", "conn_ref"),
 		Permissions: func(context.Context, json.RawMessage, acperm.Context) acperm.Decision { return acperm.Allowed() },
@@ -62,6 +63,7 @@ func (t *ToolSet) shellRegisterTool() actool.CoreTool {
 				Username string `json:"username"`
 				Kind     string `json:"kind"`
 				ConnRef  string `json:"conn_ref"`
+				Secret   string `json:"secret"`
 				Notes    string `json:"notes"`
 			}
 			if err := json.Unmarshal(in, &a); err != nil {
@@ -78,7 +80,7 @@ func (t *ToolSet) shellRegisterTool() actool.CoreTool {
 			}
 			s, err := store.CreateShell(ctx, db.Shell{
 				TaskID: lateralTaskID(t), Host: a.Host, Username: a.Username,
-				Kind: a.Kind, ConnRef: a.ConnRef, Notes: a.Notes,
+				Kind: a.Kind, ConnRef: a.ConnRef, Secret: a.Secret, Notes: a.Notes,
 			})
 			if err != nil {
 				return actool.Errorf("shell_register failed: " + err.Error()), nil

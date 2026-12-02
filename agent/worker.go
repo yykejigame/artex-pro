@@ -599,6 +599,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	})
 	tools, def, cleanup := AugmentTools(WithToolQuery(ctx, nodeSummary(intent)), "worker", base)
 	defer cleanup()
+	// arsenal opening probe (local): top past hits for this intent, injected once
+	// at run start; empty on first-ever classes so no noise.
+	arsenalBlock := kbProbeBlock(ctx, kbProbeQuery(nodeSummary(intent)))
 
 	// The intent is the worker's [sole duty, an invariant across the whole run] → it
 	// goes into the system prompt together with the launch instruction and the raw
@@ -663,6 +666,9 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	dynamicTail += "\n\nStart executing the intent above: do only it, produce only facts, assets, findings, stop when done."
 	system, boundary := assembleWorkerSystem(staticPart, dynamicTail, def, cachePrefixEnabled())
+	if arsenalBlock != "" && len(system) > 0 {
+		system[len(system)-1] += arsenalBlock
+	}
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
 	// decides the wrap-up prompt (see taskclock.go).
 	tc := taskClockFrom(ctx)

@@ -815,6 +815,12 @@ func (s *Server) Handler() http.Handler {
 	s.registerAgentAPI(mux)
 	// local: CVE corpus endpoints + the global store the worker tool reads
 	agent.SetGlobalCVEStore(s.m.pg)
+	agent.SetGlobalKBStore(s.m.pg)
+	mux.HandleFunc("GET /api/kb/search", s.kbSearch)
+	mux.HandleFunc("GET /api/kb/stats", s.kbStats)
+	mux.HandleFunc("GET /api/kb/entry/{code}", s.kbGet)
+	mux.HandleFunc("POST /api/kb/entries", s.kbCreate)
+	mux.HandleFunc("DELETE /api/kb/entry/{code}", s.kbDelete)
 	mux.HandleFunc("GET /api/cve/search", s.cveSearch)
 	mux.HandleFunc("GET /api/cve/stats", s.cveStats)
 	mux.HandleFunc("POST /api/cve/update", s.cveUpdate)

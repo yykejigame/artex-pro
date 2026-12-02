@@ -675,6 +675,11 @@ FROM findings WHERE id=$1 FOR UPDATE`, id).
 	}
 	var assets []int64
 	_ = json.Unmarshal(assetIDs, &assets)
+	// arsenal backfill (local): a finding newly confirmed by triage becomes a
+	// reusable ammo entry, same transaction; failures only log.
+	if status == "confirmed" {
+		backfillKBFromFindingTx(ctx, tx, id)
+	}
 	notified = RecordNotificationEventTx(ctx, tx, notify.EventFindingStatusChanged, id, notify.Snapshot{
 		Kind:       notify.EventFindingStatusChanged,
 		FindingID:  id,

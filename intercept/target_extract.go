@@ -34,6 +34,8 @@ var noTargetTools = toolSet(
 	"knowledge_lookup",
 	// offline CVE corpus lookup: the input is a product keyword, never a connection
 	"cve_search",
+	// arsenal reuse: the input is keywords/codes, never a connection
+	"kb_search", "kb_get",
 	// cross-task orchestration, findings and retests (server)
 	"list_tasks", "list_llm_profiles", "spawn_task", "pause_task", "get_task_graph",
 	"list_task_findings", "add_task_hint", "get_task_worker_trace",

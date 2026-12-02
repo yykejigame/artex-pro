@@ -2132,3 +2132,39 @@ export interface FootholdOverview {
   tasks: FootholdOverviewRow[];
   totals: Record<string, number>;
 }
+
+export interface KBEntry {
+  code: string;
+  type: string;
+  category: string;
+  title: string;
+  body_md: string;
+  poc_ref: string;
+  engagement: string;
+  asset_target: string;
+  verified: boolean;
+  verified_note: string;
+  hit_count: number;
+  used_on: string[];
+  source_finding_id?: number | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface KBTypeStat {
+  type: string;
+  count: number;
+}
+
+export interface KBStats {
+  total: number;
+  verified: number;
+  reuse_total: number;
+  negative: number;
+  by_type: KBTypeStat[];
+}
+
+export interface KBSearchResp {
+  results: KBEntry[];
+  returned: number;
+}

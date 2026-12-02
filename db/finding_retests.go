@@ -217,7 +217,24 @@ func (d *DB) RecordFindingRetestResult(ctx context.Context, conversationID int64
 	} else if n == 0 {
 		return ErrRetestNotRunning
 	}
+	// arsenal backfill (local): a reproduced retest confirms the finding's ammo
+	// value; best-effort on its own transaction so the retest flow is untouched.
+	if verdict == "reproduced" {
+		if findingID, ferr := d.queryFindingIDForRetest(ctx, conversationID); ferr == nil && findingID > 0 {
+			if tx, terr := d.BeginTx(ctx, nil); terr == nil {
+				backfillKBFromFindingTx(ctx, tx, findingID)
+				_ = tx.Commit()
+			}
+		}
+	}
 	return nil
+}
+
+// queryFindingIDForRetest resolves the finding behind a retest conversation.
+func (d *DB) queryFindingIDForRetest(ctx context.Context, conversationID int64) (int64, error) {
+	var id int64
+	err := d.QueryRowContext(ctx, `SELECT finding_id FROM finding_retests WHERE conversation_id=$1`, conversationID).Scan(&id)
+	return id, err
 }
 
 // FinishFindingRetest seals the result. Cancellation/failure takes precedence

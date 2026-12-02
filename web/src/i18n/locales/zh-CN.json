@@ -451,7 +451,7 @@
   "Capture is off": "捕获未开启",
   "Cascade removal, irreversible": "级联移除，不可恢复",
   "Categories are used for task filtering and archiving; edits never affect task execution, and deletion moves tasks to Uncategorized.": "分类用于任务筛选与归档；修改不会影响任务执行，删除后任务会移入未分类。",
-  "Category": "分类",
+  "Category": "归类",
   "Category \"{name}\" created": "已创建分类“{name}”",
   "Category created": "分类已创建",
   "Category deleted; its tasks moved to Uncategorized": "分类已删除，关联任务已移入未分类",
@@ -2823,5 +2823,17 @@
   "admins": "管理员",
   "users": "用户",
   "records": "记录",
-  "assets": "资产"
+  "assets": "资产",
+  "Arsenal KB": "武器库",
+  "entries": "条目",
+  "verified": "已验证",
+  "reuse_total": "累计复用",
+  "negative intel": "负面情报",
+  "New entry": "新建条目",
+  "Search arsenal…": "检索武器库…",
+  "Body (markdown)": "正文（Markdown）",
+  "title is required": "标题必填",
+  "Empty arsenal — entries are auto-backfilled when a finding is confirmed or a retest reproduces.": "武器库为空——finding 置「已确认」或复测复现时自动回填条目。",
+  "Turn into ammo": "转弹药",
+  "ammo saved to the arsenal KB": "弹药已入武器库"
 }

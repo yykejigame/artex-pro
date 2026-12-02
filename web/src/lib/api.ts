@@ -50,6 +50,9 @@ import type {
   CveSearchResp,
   CveSpec,
   CveStats,
+  KBEntry,
+  KBSearchResp,
+  KBStats,
   CleanupResult,
   HostMetrics,
   MaintenanceUsage,
@@ -576,6 +579,19 @@ export const api = {
     `/llm/usage/summary?range=${encodeURIComponent(range)}`,
   ),
   footholdOverview: (limit?: number) => get<FootholdOverview>(`/foothold/overview${limit ? `?limit=${limit}` : ""}`),
+  kbSearch: (q: string, type?: string, verified?: boolean, limit?: number) => {
+    const p = new URLSearchParams();
+    if (q) p.set("q", q);
+    if (type) p.set("type", type);
+    if (verified != null) p.set("verified", String(verified));
+    if (limit) p.set("limit", String(limit));
+    return get<KBSearchResp>(`/kb/search?${p.toString()}`);
+  },
+  kbStats: () => get<KBStats>("/kb/stats"),
+  kbGet: (code: string) => get<KBEntry>(`/kb/entry/${encodeURIComponent(code)}`),
+  kbCreate: (e: { code: string; title: string; type: string; category?: string; body_md?: string; verified?: boolean }) =>
+    post<{ ok: boolean; code: string }>("/kb/entries", e),
+  kbDelete: (code: string) => del<{ ok: boolean }>(`/kb/entry/${encodeURIComponent(code)}`),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 

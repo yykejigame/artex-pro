@@ -751,6 +751,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.knowledgeLookup(),
 		// cve_search (local): offline CVE corpus lookup for fingerprint matches.
 		t.cveSearchTool(),
+		// kb_search/kb_get (local): arsenal reuse — past hits, playbooks, negative intel.
+		t.kbSearchTool(), t.kbGetTool(),
 		// lease_status: check live per-host mutation leases before hitting lease conflicts.
 		t.leaseStatus(),
 		t.waitForLease(),

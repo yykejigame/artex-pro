@@ -220,6 +220,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+	// local: global agent stores + armor resolvers (m.pg is always set here; the
+	// bare-Server test path never reaches New)
+	agent.SetGlobalCVEStore(s.m.pg)
+	agent.SetGlobalKBStore(s.m.pg)
+	s.wireArmor()
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -741,6 +746,9 @@ func (s *Server) providerForProfile(id int64) (llm.Provider, agent.Config, bool)
 	if p, _ := s.m.pg.ProfileByID(id); p != nil {
 		prov = llmrec.Wrap(prov, s.m.PG(), cfg.Model, p.Name, cfg.ThinkingType, cfg.ReasoningEffort, s.m.LLMRecordEnabled)
 		prov = bindSideProvider(prov, cfg, id, p.Name)
+		// armor (local): outermost — every attempt flows through the recorder,
+		// refused attempts never reach the caller's context.
+		prov = agent.WrapArmor(prov, p.Name)
 	}
 	s.provCacheMu.Lock()
 	if generation != s.provCacheGen {
@@ -813,9 +821,6 @@ func (s *Server) Handler() http.Handler {
 	s.registerSideRoutes(mux)
 	s.registerSharedBrowserRoutes(mux)
 	s.registerAgentAPI(mux)
-	// local: CVE corpus endpoints + the global store the worker tool reads
-	agent.SetGlobalCVEStore(s.m.pg)
-	agent.SetGlobalKBStore(s.m.pg)
 	mux.HandleFunc("GET /api/kb/search", s.kbSearch)
 	mux.HandleFunc("GET /api/kb/stats", s.kbStats)
 	mux.HandleFunc("GET /api/kb/entry/{code}", s.kbGet)
@@ -829,6 +834,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/host/metrics", s.hostMetrics)
 	mux.HandleFunc("GET /api/llm/usage/summary", s.llmUsageSummary)
 	mux.HandleFunc("GET /api/foothold/overview", s.footholdOverview)
+	mux.HandleFunc("GET /api/armor/config", s.armorGetConfig)
+	mux.HandleFunc("POST /api/armor/config", s.armorSetConfig)
+	mux.HandleFunc("GET /api/armor/rules", s.armorListRules)
+	mux.HandleFunc("POST /api/armor/rules", s.armorAddRule)
+	mux.HandleFunc("DELETE /api/armor/rules/{id}", s.armorDeleteRule)
+	mux.HandleFunc("GET /api/armor/samples", s.armorListSamples)
+	mux.HandleFunc("GET /api/armor/presets", s.armorListPresets)
+	mux.HandleFunc("POST /api/armor/presets", s.armorSetPreset)
+	mux.HandleFunc("DELETE /api/armor/presets/{layer}", s.armorDeletePreset)
+	mux.HandleFunc("POST /api/armor/preview", s.armorPreview)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

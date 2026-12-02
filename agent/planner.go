@@ -596,6 +596,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// runs in a detached goroutine so it never adds latency to this round.
 	// Compactor advances once in Plan, not on an internal retry.
 	tsx := NewToolSet(ts, "planner")
+	// armor (local): the planner is exempt from rewriting/retries — a rewritten
+	// dispatch context would bias its decisions (engine-layer gates stay).
+	ctx = WithArmorExempt(ctx)
 	tsx.SetFindingRecorder(p.findingRecorder)
 	tsx.SetTriageClient(p.triage)
 	// The host's finding recorder owns the live capture; prove_goal checks bound

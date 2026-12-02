@@ -57,6 +57,10 @@ import type {
   HostMetrics,
   MaintenanceUsage,
   FootholdOverview,
+  ArmorConfig,
+  ArmorRule,
+  ArmorPreset,
+  ArmorSample,
   FindingRetest,
   FindingReportState,
   FindingStats,
@@ -592,6 +596,16 @@ export const api = {
   kbCreate: (e: { code: string; title: string; type: string; category?: string; body_md?: string; verified?: boolean }) =>
     post<{ ok: boolean; code: string }>("/kb/entries", e),
   kbDelete: (code: string) => del<{ ok: boolean }>(`/kb/entry/${encodeURIComponent(code)}`),
+  armorGetConfig: () => get<ArmorConfig>("/armor/config"),
+  armorSetConfig: (patch: Record<string, unknown>) => post<{ ok: boolean }>("/armor/config", patch),
+  armorRules: () => get<{ rules: ArmorRule[] }>("/armor/rules").then((r) => arr(r.rules)),
+  armorAddRule: (pattern: string, replacement: string, source?: string) =>
+    post<ArmorRule>("/armor/rules", { pattern, replacement, source }),
+  armorDeleteRule: (id: number) => del<{ ok: boolean }>(`/armor/rules/${id}`),
+  armorSamples: (limit?: number) => get<{ samples: ArmorSample[] }>(`/armor/samples${limit ? `?limit=${limit}` : ""}`).then((r) => arr(r.samples)),
+  armorPresets: () => get<{ presets: ArmorPreset[] }>("/armor/presets").then((r) => arr(r.presets)),
+  armorSavePreset: (p: ArmorPreset) => post<{ ok: boolean }>("/armor/presets", p),
+  armorPreview: (text: string) => post<{ rewritten: string }>("/armor/preview", { text }),
   // Intents / facts / findings of an asset within this task (for the coverage graph node drawer).
   taskAssetRefs: (id: string, assetId: number) => get<CoverageAssetRefs>(`/tasks/${id}/asset-refs?asset_id=${assetId}`),
 

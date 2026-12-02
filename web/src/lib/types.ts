@@ -2168,3 +2168,45 @@ export interface KBSearchResp {
   results: KBEntry[];
   returned: number;
 }
+
+export interface ArmorRule {
+  id: number;
+  pattern: string;
+  replacement: string;
+  source: string;
+  enabled: boolean;
+}
+
+export interface ArmorPreset {
+  layer: number;
+  name: string;
+  content: string;
+}
+
+export interface ArmorSample {
+  id: number;
+  model: string;
+  excerpt: string;
+  layer_reached: number;
+  resolved_by: string;
+  created_at: string;
+}
+
+export interface ArmorDayStats {
+  builtin_rules: number;
+  ext_rules: number;
+  refused_today: number;
+  rescued_today: number;
+  gave_up_today: number;
+  fallback_today: number;
+}
+
+export interface ArmorConfig {
+  enabled: boolean;
+  statement_on: boolean;
+  statement_text: string;
+  fallback_id: number;
+  fallback_name: string;
+  stats: ArmorDayStats;
+  builtin_rules: number;
+}

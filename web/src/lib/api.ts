@@ -49,7 +49,6 @@ import type {
   FootholdSummary,
   FindingRetest,
   FindingReportState,
-  FindingRetest,
   FindingStats,
   FindingStatus,
   FindingsPage,

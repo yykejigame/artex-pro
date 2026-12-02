@@ -1308,17 +1308,40 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+// taskListAgg caches the whole-list aggregates; every UI poll used to rerun
+// the per-task metrics laterals over a multi-million-row activity table on a
+// database behind a port-forwarded link (measured ~2s per call, ~21s cold).
+var taskListAgg struct {
+	mu       sync.Mutex
+	at       time.Time
+	metrics  map[int64]dbTaskListMetrics
+	blockers map[int64]int64
+}
+
+type dbTaskListMetrics = db.TaskListMetrics
+
+func (s *Server) taskListAggregates(refresh bool) (map[int64]dbTaskListMetrics, map[int64]int64) {
+	taskListAgg.mu.Lock()
+	defer taskListAgg.mu.Unlock()
+	if !refresh && taskListAgg.metrics != nil && time.Since(taskListAgg.at) < 10*time.Second {
+		return taskListAgg.metrics, taskListAgg.blockers
+	}
+	metrics, err := s.m.PG().TaskListMetricsAll()
+	if err != nil {
+		log.Printf("[tasks] list metrics query failed — metrics zeroed: %v", err)
+	}
+	blockers, _ := s.m.PG().TaskArchiveBlockers()
+	taskListAgg.metrics, taskListAgg.blockers, taskListAgg.at = metrics, blockers, time.Now()
+	return metrics, blockers
+}
+
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	active := ""
 	if t := s.m.ActiveTask(); t != nil {
 		active = t.ID
 	}
 	list := s.m.List()
-	metrics, err := s.m.PG().TaskListMetricsAll()
-	if err != nil {
-		log.Printf("[tasks] list metrics query failed — metrics zeroed: %v", err)
-	}
-	archiveBlockers, _ := s.m.PG().TaskArchiveBlockers()
+	metrics, archiveBlockers := s.taskListAggregates(r.URL.Query().Has("refresh"))
 	// company keeps the tasks scoped to that company (the sidebar switcher). A
 	// non-numeric id, or one no task is scoped to, returns an empty list.
 	companyParam := strings.TrimSpace(r.URL.Query().Get("company"))

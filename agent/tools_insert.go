@@ -753,6 +753,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.cveSearchTool(),
 		// kb_search/kb_get (local): arsenal reuse — past hits, playbooks, negative intel.
 		t.kbSearchTool(), t.kbGetTool(),
+		// lateral ledgers (local): shells landed + persistence planted, with
+		// status reports — the operator's cleanup inventory for authorized tasks.
+		t.shellRegisterTool(), t.shellReportTool(), t.persistRegisterTool(), t.persistReportTool(),
 		// lease_status: check live per-host mutation leases before hitting lease conflicts.
 		t.leaseStatus(),
 		t.waitForLease(),

@@ -224,6 +224,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// bare-Server test path never reaches New)
 	agent.SetGlobalCVEStore(s.m.pg)
 	agent.SetGlobalKBStore(s.m.pg)
+	agent.SetGlobalLateralStore(s.m.pg)
 	s.wireArmor()
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
@@ -844,6 +845,15 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/armor/presets", s.armorSetPreset)
 	mux.HandleFunc("DELETE /api/armor/presets/{layer}", s.armorDeletePreset)
 	mux.HandleFunc("POST /api/armor/preview", s.armorPreview)
+	mux.HandleFunc("GET /api/shells", s.shellsList)
+	mux.HandleFunc("POST /api/shells", s.shellsCreate)
+	mux.HandleFunc("DELETE /api/shells/{id}", s.shellsDelete)
+	mux.HandleFunc("POST /api/shells/{id}/check", s.shellsCheck)
+	mux.HandleFunc("GET /api/persist", s.persistList)
+	mux.HandleFunc("POST /api/persist", s.persistCreate)
+	mux.HandleFunc("DELETE /api/persist/{id}", s.persistDelete)
+	mux.HandleFunc("POST /api/persist/{id}/report", s.persistReport)
+	mux.HandleFunc("GET /api/lateral/overview", s.lateralOverview)
 
 	// Auth routes — exempt from JWT check (handled in requireAuth)
 	mux.HandleFunc("GET /api/auth/status", s.authStatus)

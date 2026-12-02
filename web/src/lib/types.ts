@@ -2210,3 +2210,63 @@ export interface ArmorConfig {
   stats: ArmorDayStats;
   builtin_rules: number;
 }
+
+export interface Shell {
+  id: number;
+  task_id: number;
+  host: string;
+  username: string;
+  kind: string;
+  conn_ref: string;
+  status: string;
+  last_check?: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ShellCheckResp {
+  status: string;
+  http_code?: number;
+}
+
+export interface Persistence {
+  id: number;
+  task_id: number;
+  host: string;
+  kind: string;
+  path: string;
+  payload_ref: string;
+  status: string;
+  last_seen?: string | null;
+  removed_at?: string | null;
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface LateralCredential {
+  task_id: number;
+  kind: string;
+  principal: string;
+  host: string;
+  domain?: string;
+  note?: string;
+}
+
+export interface LateralSubnet {
+  cidr: string;
+  hosts: number;
+  possessed: number;
+  example_ip: string;
+}
+
+export interface LateralOverview {
+  subnets: LateralSubnet[];
+  credentials: LateralCredential[];
+  shells_total: number;
+  shells_alive: number;
+  persist_total: number;
+  persist_active: number;
+  persist_removed: number;
+}

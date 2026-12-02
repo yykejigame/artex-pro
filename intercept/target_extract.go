@@ -36,6 +36,8 @@ var noTargetTools = toolSet(
 	"cve_search",
 	// arsenal reuse: the input is keywords/codes, never a connection
 	"kb_search", "kb_get",
+	// lateral ledgers: the input registers/reports inventory, never initiates
+	"shell_register", "shell_report", "persist_register", "persist_report",
 	// cross-task orchestration, findings and retests (server)
 	"list_tasks", "list_llm_profiles", "spawn_task", "pause_task", "get_task_graph",
 	"list_task_findings", "add_task_hint", "get_task_worker_trace",

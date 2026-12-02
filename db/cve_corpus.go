@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -113,8 +114,7 @@ func (d *DB) SearchCVEs(ctx context.Context, q, vendor string, year, limit int) 
 		args = append(args, year)
 		where = append(where, fmt.Sprintf("year = $%d", len(args)))
 	}
-	args = append(args, limit)
-	sqlq := `SELECT cve_id, year, vendor, product, description, refs FROM cve_corpus WHERE ` +
+	sqlq := `SELECT cve_id, year, vendor, product, description, array_to_json(refs)::text FROM cve_corpus WHERE ` +
 		strings.Join(where, " AND ") + ` ORDER BY ` + rank + `cve_id DESC LIMIT ` + fmt.Sprintf("%d", limit)
 	rows, err := d.QueryContext(ctx, sqlq, args...)
 	if err != nil {
@@ -124,8 +124,13 @@ func (d *DB) SearchCVEs(ctx context.Context, q, vendor string, year, limit int) 
 	out := []CVESpec{}
 	for rows.Next() {
 		var s CVESpec
-		if err := rows.Scan(&s.CVEID, &s.Year, &s.Vendor, &s.Product, &s.Description, &s.Refs); err != nil {
+		var refsJSON string
+		if err := rows.Scan(&s.CVEID, &s.Year, &s.Vendor, &s.Product, &s.Description, &refsJSON); err != nil {
 			return nil, err
+		}
+		s.Refs = []string{}
+		if refsJSON != "" {
+			_ = json.Unmarshal([]byte(refsJSON), &s.Refs)
 		}
 		out = append(out, s)
 	}

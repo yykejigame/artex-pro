@@ -79,6 +79,14 @@ SCOPE: dict[str, tuple[str, ...]] = {
     "2682": ("qiuba.tv", "7bull.net", "qiu123.vip", "qiuba.vip"),
     # --- 2026-11-29 非洲支付池（wave.com 移动钱包） ---
     "2683": ("wave.com", "wave.com.sn", "wave.ci"),
+    # --- 2026-12-10 wave: 巴西金融（CTF-VIRTUSINFO / AVANCARD 单站） ---
+    "2670": ("virtusinfo.com.br", "virtusinfo.com", "18.230.82.134"),
+    "2634": ("avancard.com.br",),
+    # --- 2026-12-11 wave: 巴西支付网关 P1（operator 授权 recon→test） ---
+    "2731": ("cielo.com.br", "vindi.com.br", "stone.com.br", "pagar.me"),
+    "2732": ("cielo.com.br",),
+    "2733": ("cggb.in", "cggb.net", "cggb.org", "ggb.bank.in", "jrgb.in", "jrgb.co.in"),
+    "2734": ("twivchat.tw",),
 }
 QQLINK = SCOPE["5"]
 KEEPBIT = SCOPE["6"]

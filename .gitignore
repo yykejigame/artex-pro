@@ -66,3 +66,15 @@ posture-runs/
 
 # benchmark runner output (one dir per run)
 benchmark-results/
+
+# local workstation artifacts (never publish)
+/work/
+/evidence/
+/r.json
+/intercept-auto.log
+/artex
+/artex.bak-*
+/artex.prev-*
+/artex.log*
+/.intercept-auth
+/.intercept-token

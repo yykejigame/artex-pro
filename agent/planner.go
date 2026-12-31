@@ -632,6 +632,8 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// One envelope (one fresh nonce) per user message (#124, F3).
 	env := newDataEnvelope()
 	situational := plannerSituational(triggers, storeTriggerLookup(ts), tsx.graphOverviewDataFor(ctx, true), env)
+	// cross-target KB preflight: past ammo/playbooks/negative intel for this task goal
+	situational += KBPreflightBlock(goal)
 	// privilege review (local): code-generated resume directions from held
 	// privilege and interrupted intents, spliced ahead of the situational block.
 	if review := buildPrivilegeReview(ts); review != "" {

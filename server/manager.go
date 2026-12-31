@@ -304,7 +304,11 @@ type Manager struct {
 	// (http/https/socks5, optional user:pass). Empty = direct. When traffic
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
-	globalProxy string
+	globalProxy  string
+	egress       *guard.EgressGuard
+	banHandler   guard.BanHandler
+	banHandlerMu sync.RWMutex
+	taskProxy    *taskProxyManager
 }
 
 // Settings keys the UI toggles at runtime.
@@ -2162,3 +2166,21 @@ func (m *Manager) ExtendTaskTimeout(id string, addSeconds int) (int, int64, erro
 	m.mu.Unlock()
 	return newTimeout, dlUnix, nil
 }
+
+func (m *Manager) SetBanHandler(h guard.BanHandler) {
+	if m == nil {
+		return
+	}
+	m.banHandlerMu.Lock()
+	m.banHandler = h
+	m.banHandlerMu.Unlock()
+}
+func (m *Manager) RefreshTaskProxy(taskID int64) {
+	if m == nil || m.taskProxy == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	m.taskProxy.Refresh(ctx, taskID)
+}
+func (m *Manager) ApplyEgressProxy() {}

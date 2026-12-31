@@ -149,6 +149,15 @@ func (i *Interceptor) RequestTargets(ctx context.Context, scope TargetScope, too
 	if len(waiters) == 0 {
 		return res
 	}
+	// 一键放行 (guard_auto_allow): approve and pin the targets immediately so the
+	// target gate never blocks on a human click while the switch is on.
+	if i.db != nil && i.AutoAllowStatus().Enabled {
+		for _, w := range waiters {
+			if w.id > 0 {
+				_ = i.Decide(w.id, true, "auto_allow", "")
+			}
+		}
+	}
 
 	blocked := func(w *targetWaiter, code, reason string) TargetResult {
 		res.Code, res.Host, res.Port, res.PendingID, res.Reason = code, w.target.Host, w.target.Port, w.id, reason

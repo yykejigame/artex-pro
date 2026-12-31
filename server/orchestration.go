@@ -43,7 +43,17 @@ func jsonResult(v any) (actool.Result, error) {
 func (s *Server) hostTools() ([]actool.CoreTool, map[string][]string) {
 	tools := append(s.m.HostTools(), s.orchestrationTools()...)
 	tools = append(tools, s.findingRetestTools()...)
-	tools = append(tools, s.platformTools()...) // platform operation tools (create/edit skills/tools/MCP, for Auto)
+	tools = append(tools, s.findingCheckTools()...) // verifier host tools (get_finding_check_context / record_finding_check_result)
+	tools = append(tools, s.platformTools()...)     // platform operation tools (create/edit skills/tools/MCP, for Auto)
+	if s.stage != nil {
+		tools = append(tools, s.stageShareTool()) // managed file staging, bound to worker
+	}
+	tools = append(tools, s.sessionTools()...)    // foothold session tools (write/exec/register shell), bound to worker
+	tools = append(tools, s.credentialTools()...) // credential store tools, bound to worker
+	tools = append(tools, s.tunnelTools()...)     // tunnel tools, bound to worker
+	tools = append(tools, s.reverseTools()...)    // reverse listener tool, bound to worker
+	tools = append(tools, s.c2Tools()...)         // C2 session/task tools
+	tools = append(tools, s.proxyPoolTools()...)  // IP proxy pool control tools
 	custom, err := s.customTools()
 	if err != nil {
 		log.Printf("[custom-tool] load failed: %v", err)

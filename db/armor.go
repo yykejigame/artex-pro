@@ -20,7 +20,7 @@ type ArmorRule struct {
 	Enabled     bool   `json:"enabled"`
 }
 
-type ArmorPreset struct {
+type ArmorLayerPreset struct {
 	Layer   int    `json:"layer"`
 	Name    string `json:"name"`
 	Content string `json:"content"`
@@ -132,16 +132,16 @@ func (d *DB) EnabledArmorRules(ctx context.Context) ([]ArmorRule, error) {
 	return out, rows.Err()
 }
 
-// ListArmorPresets returns the escalation layers in order.
-func (d *DB) ListArmorPresets(ctx context.Context) ([]ArmorPreset, error) {
+// ListArmorLayerPresets returns the escalation layers in order.
+func (d *DB) ListArmorLayerPresets(ctx context.Context) ([]ArmorLayerPreset, error) {
 	rows, err := d.QueryContext(ctx, `SELECT layer, name, content FROM armor_presets ORDER BY layer`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []ArmorPreset{}
+	out := []ArmorLayerPreset{}
 	for rows.Next() {
-		var p ArmorPreset
+		var p ArmorLayerPreset
 		if err := rows.Scan(&p.Layer, &p.Name, &p.Content); err != nil {
 			return nil, err
 		}
@@ -150,13 +150,13 @@ func (d *DB) ListArmorPresets(ctx context.Context) ([]ArmorPreset, error) {
 	return out, rows.Err()
 }
 
-func (d *DB) UpsertArmorPreset(ctx context.Context, p ArmorPreset) error {
+func (d *DB) UpsertArmorLayerPreset(ctx context.Context, p ArmorLayerPreset) error {
 	_, err := d.ExecContext(ctx, `INSERT INTO armor_presets(layer, name, content) VALUES($1,$2,$3)
 ON CONFLICT(layer) DO UPDATE SET name=EXCLUDED.name, content=EXCLUDED.content`, p.Layer, p.Name, p.Content)
 	return err
 }
 
-func (d *DB) DeleteArmorPreset(ctx context.Context, layer int) (bool, error) {
+func (d *DB) DeleteArmorLayerPreset(ctx context.Context, layer int) (bool, error) {
 	res, err := d.ExecContext(ctx, `DELETE FROM armor_presets WHERE layer=$1`, layer)
 	if err != nil {
 		return false, err

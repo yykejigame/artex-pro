@@ -38,7 +38,7 @@ export default function KBPage() {
     try {
       const [st, list] = await Promise.all([
         api.kbStats(),
-        api.kbSearch(q.trim(), typ === "all" ? undefined : typ, undefined, 200),
+        api.kbSearchLocal(q.trim(), typ === "all" ? undefined : typ, undefined, 200),
       ]);
       setStats(st);
       setEntries(list.results);

@@ -52,6 +52,10 @@ var noTargetTools = toolSet(
 	"ask_operator",
 	// recorded traffic
 	"traffic_search", "traffic_get", "traffic_blob", "traffic_messages",
+	// noa context compression: compresses a range of conversation into a
+	// summary. Its input quotes hosts and addresses from the conversation,
+	// but the tool opens no connection, so those are not targets to gate.
+	"Compress",
 )
 
 func toolSet(names ...string) map[string]bool {

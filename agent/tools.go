@@ -2976,6 +2976,8 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// list_untested_assets: query untested assets in this task's scope on demand
 		// (by type + paginated), and decide on supplementary testing yourself.
 		t.listUntestedAssets(),
+		// cross-target KB: search past playbooks/ammo before deciding a direction
+		t.kbSearch(), t.kbGet(),
 	}
 }
 

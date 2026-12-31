@@ -258,7 +258,7 @@ func rewriteRequest(ctx context.Context, req llm.CompletionRequest) llm.Completi
 }
 
 // refusalDetected reports whether stopReason or the reply tail is a refusal.
-func refusalDetected(stopReason, replyText string) bool {
+func armorRefusalDetected(stopReason, replyText string) bool {
 	if stopReason == "refusal" || stopReason == "content_filter" {
 		return true
 	}

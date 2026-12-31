@@ -25,6 +25,18 @@ fi
 BIN=./artex
 [ -x "$BIN" ] || { echo "[artex] executable $BIN not found" >&2; exit 1; }
 
+# Listen port taken from -addr ("host:port" or ":port"), empty on artex's default.
+PORT=
+prev=
+for a in "$@"; do
+	case "$a" in
+	-addr=*) PORT="${a#-addr=}" ;;
+	esac
+	[ "$prev" = "-addr" ] && PORT="$a"
+	prev="$a"
+done
+PORT="${PORT##*:}"
+
 MAX_DELAY=60
 
 child=0
@@ -43,6 +55,32 @@ forward() {
 }
 trap forward INT TERM
 
+# Wait for the listen port instead of fighting for it. A second supervisor used to
+# load every task from PG, exit with "address already in use" and retry on backoff
+# (six restarts in six minutes on 2026-12-23), and every hand-over of the port cut
+# all live console connections. Returns 2 when a stop arrives while waiting, 1 when
+# the port is still held after ten minutes.
+wait_for_port() {
+	[ -n "$PORT" ] && command -v lsof >/dev/null 2>&1 || return 0
+	tries=0
+	while lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; do
+		if [ "$tries" -eq 0 ]; then
+			echo "[artex] port $PORT is held by pid $(lsof -t -nP -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -n 1); waiting for it to exit" >&2
+		fi
+		if [ "$tries" -ge 120 ]; then
+			echo "[artex] port $PORT still in use after 10 min, giving up" >&2
+			return 1
+		fi
+		sleep 5 &
+		child=$!
+		wait "$child"
+		child=0
+		[ "$stopping" -eq 1 ] && return 2
+		tries=$((tries + 1))
+	done
+	return 0
+}
+
 delay=1
 while :; do
 	# A stop that arrived after the last check (e.g. during the backoff below) must not start artex again.
@@ -50,6 +88,15 @@ while :; do
 		echo "[artex] stopped"
 		exit 0
 	fi
+
+	wait_for_port
+	case $? in
+	1) exit 1 ;;
+	2)
+		echo "[artex] stopped"
+		exit 0
+		;;
+	esac
 
 	"$BIN" "$@" &
 	child=$!

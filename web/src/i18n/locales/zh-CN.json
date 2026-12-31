@@ -2903,5 +2903,12 @@
   "Download shell file": "下载 shell 文件",
   "exec": "执行",
   "run": "运行",
-  "No shells registered — use the deploy wizard, or workers register what they land via shell_register.": "还没有登记的 shell——用投放向导，或由 worker 通过 shell_register 登记。"
+  "No shells registered — use the deploy wizard, or workers register what they land via shell_register.": "还没有登记的 shell——用投放向导，或由 worker 通过 shell_register 登记。",
+  "Intranet ops": "内网作战",
+  "WebShell": "WebShell 管理",
+  "C2": "C2 后门",
+  "Knowledge Base": "知识库",
+  "IP proxy pool": "IP 代理池",
+  "VPS": "VPS",
+  "Guide": "上手说明"
 }

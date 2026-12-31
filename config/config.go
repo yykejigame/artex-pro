@@ -29,9 +29,15 @@ type Database struct {
 
 // Config is the on-disk config file shape.
 type Config struct {
-	Database       Database       `json:"database"`
-	SkillDir       string         `json:"skill_dir"`
-	TaskUserAgents TaskUserAgents `json:"task_user_agents,omitempty"`
+	Database           Database       `json:"database"`
+	SkillDir           string         `json:"skill_dir"`
+	TaskUserAgents     TaskUserAgents `json:"task_user_agents,omitempty"`
+	KnowledgeDir       string         `json:"knowledge_dir,omitempty"`
+	CallbackAddr       string         `json:"callback_addr,omitempty"`
+	TunnelPortRange    string         `json:"tunnel_port_range,omitempty"`
+	TaskProxyPortRange string         `json:"task_proxy_port_range,omitempty"`
+	AllowLAN           bool           `json:"allow_lan,omitempty"`
+	LicenseKey         string         `json:"license_key,omitempty"`
 }
 
 // BaseDir is the directory that anchors all runtime artifacts (config.json and
@@ -355,4 +361,40 @@ func Redact(dsn string) string {
 		return "postgres://[redacted]"
 	}
 	return redactKeywordPasswords(dsn)
+}
+
+func SaveAllowLAN(allow bool) error { return nil }
+func CallbackAddr() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_CALLBACK_ADDR")); v != "" {
+		return v
+	}
+	if c, err := Load(); err == nil && strings.TrimSpace(c.CallbackAddr) != "" && !strings.EqualFold(c.CallbackAddr, "auto") {
+		return c.CallbackAddr
+	}
+	return ""
+}
+func TunnelPortRange() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_TUNNEL_PORT_RANGE")); v != "" {
+		return v
+	}
+	if c, err := Load(); err == nil && strings.TrimSpace(c.TunnelPortRange) != "" {
+		return c.TunnelPortRange
+	}
+	return "20000-21000"
+}
+
+func KnowledgeDir() string {
+	if v := strings.TrimSpace(os.Getenv("ARTEX_KB_DIR")); v != "" {
+		return v
+	}
+	if c, err := Load(); err == nil && strings.TrimSpace(c.KnowledgeDir) != "" {
+		return c.KnowledgeDir
+	}
+	if base := BaseDir(); base != "" {
+		d := filepath.Join(base, "redteam")
+		if _, err := os.Stat(filepath.Join(d, "knowledge.db")); err == nil {
+			return d
+		}
+	}
+	return ""
 }

@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -173,8 +175,18 @@ type cleanedItem struct {
 // write is older than older_than_days (default 14) inside the given finished,
 // unpinned tasks. Running and pinned tasks are refused; PG rows stay intact.
 func (s *Server) maintenanceCleanup(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	// Dual route: the Pro cleanup page posts {"keys":[...]} to this same path.
+	var probe struct {
+		Keys []string `json:"keys"`
+	}
+	if json.Unmarshal(raw, &probe) == nil && probe.Keys != nil {
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		s.postCleanup(w, r)
+		return
+	}
 	var req cleanupRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(raw, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}

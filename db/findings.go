@@ -41,6 +41,7 @@ type DBFinding struct {
 
 	Counterevidence     string // what was tested and did not work; optional, "" = not given
 	ConfidenceRationale string // why the conclusion holds; optional, "" = not given
+	Reproduction        json.RawMessage // structured reproduction (Pro 0.4.12); nil = not provided
 }
 
 // Finding triage states (findings.status).

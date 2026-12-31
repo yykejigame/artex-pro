@@ -58,17 +58,12 @@ import {
 } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQueryState } from "@/hooks/use-query-state";
-import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { parseCompanyScopeText } from "@/lib/company-scope";
-import { httpHref } from "@/lib/http-href";
-import { httpStatusTone } from "@/lib/status";
 import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
+import { taskAssetTypeColor } from "@/lib/task-assets";
+import type { NewAssetType } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { useActiveCompanyID } from "@/stores/company/company-store";
-
-import { assetsPageReducer, initialAssetsPageState } from "./_state/assets-page.reducer";
 
 const METHOD_COLOR: Record<string, string> = {
   GET: "bg-emerald-100 text-emerald-700",
@@ -76,7 +71,7 @@ const METHOD_COLOR: Record<string, string> = {
   PUT: "bg-amber-100 text-amber-700",
   PATCH: "bg-orange-100 text-orange-700",
   DELETE: "bg-red-100 text-red-700",
-  HEAD: "bg-purple-100 text-purple-700",
+  HEAD: "bg-purple-100 text-foreground/75",
   OPTIONS: "bg-slate-100 text-slate-600",
 };
 
@@ -94,71 +89,64 @@ function MethodBadge({ method }: { method: string }) {
   );
 }
 
+function statusTone(code: number) {
+  if (code >= 500) return "text-red-500";
+  if (code >= 400) return "text-amber-500";
+  if (code >= 300) return "text-blue-500";
+  if (code >= 200) return "text-emerald-500";
+  return "text-muted-foreground";
+}
+
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const TABS: { key: string; label: string; icon: LucideIcon }[] = [
-  { key: "company", label: t("Companies"), icon: BuildingIcon },
-  { key: "root_domain", label: t("Root domains"), icon: GlobeIcon },
+  { key: "company", label: "企业", icon: BuildingIcon },
+  { key: "root_domain", label: "根域名", icon: GlobeIcon },
   { key: "ip", label: "IP", icon: NetworkIcon },
-  { key: "subdomain", label: t("Subdomains"), icon: GlobeIcon },
-  { key: "app", label: t("Apps"), icon: SmartphoneIcon },
-  { key: "service", label: t("Services"), icon: LayoutTemplateIcon },
-  { key: "endpoint", label: t("Endpoints"), icon: LinkIcon },
+  { key: "subdomain", label: "子域名", icon: GlobeIcon },
+  { key: "app", label: "应用", icon: SmartphoneIcon },
+  { key: "service", label: "服务", icon: LayoutTemplateIcon },
+  { key: "endpoint", label: "接口", icon: LinkIcon },
 ];
-const TAB_KEYS = TABS.map((item) => item.key);
 
 export default function AssetsPage() {
-  // The sidebar's company switcher narrows the data tabs to that company.
-  const companyId = useActiveCompanyID();
-  const [urlTab, setUrlTab] = useQueryState("tab", "company", TAB_KEYS);
-  const [state, dispatch] = React.useReducer(assetsPageReducer, urlTab, (initialTab) => ({
-    ...initialAssetsPageState,
-    filters: { ...initialAssetsPageState.filters, tab: initialTab },
-  }));
-  React.useEffect(() => {
-    dispatch({ type: "tabChanged", tab: urlTab });
-  }, [urlTab]);
-  const tab = urlTab;
-  const { query } = state.filters;
-  const { page, size } = state.pagination;
-  const { items: rows, total, loading, loaded } = state.list;
-  const { rowsTab, dslError, refreshKey } = state.listInfo;
-  const { companies, counts } = state.meta;
+  const [rows, setRows] = React.useState<Asset[]>([]);
+  const [total, setTotal] = React.useState(0);
+  const [companies, setCompanies] = React.useState<Company[]>([]);
+  const [counts, setCounts] = React.useState<Record<string, number>>({});
+  const [tab, setTab] = React.useState("company");
+  const [query, setQuery] = React.useState("");
+  const [loaded, setLoaded] = React.useState(false);
+  const [loading, setLoading] = React.useState(false);
+  const [page, setPage] = React.useState(0);
+  const [size, setSize] = React.useState(50);
+  const [dslError, setDslError] = React.useState("");
+  const [refreshKey, setRefreshKey] = React.useState(0);
   const assetsRequestRef = React.useRef(0);
+  const [rowsTab, setRowsTab] = React.useState("");
 
   // asset selection & delete
-  const selected = state.selection;
-  const { ids: deleteIds, open: deleteOpen, deleting } = state.assetDelete;
+  const [selected, setSelected] = React.useState<Set<number>>(new Set());
+  const [deleteIds, setDeleteIds] = React.useState<number[]>([]);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
 
   // company delete
-  const {
-    target: companyDeleteTarget,
-    deleteAssets: companyDeleteAssets,
-    deleting: companyDeleting,
-  } = state.companyDelete;
-
-  // Stable callbacks with the setter signatures the children expect.
-  const setQuery = React.useCallback((q: string) => dispatch({ type: "queryChanged", query: q }), []);
-  const setPage = React.useCallback(
-    (p: React.SetStateAction<number>) => dispatch({ type: "pageChanged", page: p }),
-    [],
-  );
-  const setSize = React.useCallback(
-    (n: React.SetStateAction<number>) => dispatch({ type: "pageSizeChanged", size: n }),
-    [],
-  );
+  const [companyDeleteTarget, setCompanyDeleteTarget] = React.useState<Company | null>(null);
+  const [companyDeleteAssets, setCompanyDeleteAssets] = React.useState(false);
+  const [companyDeleting, setCompanyDeleting] = React.useState(false);
 
   // Companies + per-type counts (tab badges) — loaded on demand, no background polling.
   const loadMeta = React.useCallback(() => {
     api
       .companies()
-      .then((c) => dispatch({ type: "companiesLoaded", companies: c }))
+      .then(setCompanies)
       .catch(() => {
         /* Keep the last successful company snapshot on a transient failure. */
       });
     api
       .assetCounts()
-      .then((c) => dispatch({ type: "countsLoaded", counts: c }))
+      .then(setCounts)
       .catch(() => {
         /* Keep the last successful counters on a transient failure. */
       });
@@ -167,50 +155,73 @@ export default function AssetsPage() {
   // Manual refresh: reload counts/companies and re-fetch the current page.
   const refresh = React.useCallback(() => {
     loadMeta();
-    dispatch({ type: "refreshRequested" });
+    setRefreshKey((k) => k + 1);
+    setSelected(new Set());
   }, [loadMeta]);
 
   const toggleSelect = (id: number) => {
-    dispatch({ type: "selection/toggled", id });
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   };
 
   const toggleSelectAll = (ids: number[]) => {
-    dispatch({ type: "pageRowsToggled", ids });
+    setSelected((prev) => {
+      const allSelected = ids.every((id) => prev.has(id));
+      const next = new Set(prev);
+      if (allSelected) {
+        ids.forEach((id) => {
+          next.delete(id);
+        });
+      } else {
+        ids.forEach((id) => {
+          next.add(id);
+        });
+      }
+      return next;
+    });
   };
 
   const openDelete = (ids: number[]) => {
-    dispatch({ type: "assetDeleteChanged", patch: { ids, open: true } });
+    setDeleteIds(ids);
+    setDeleteOpen(true);
   };
 
   const confirmDelete = async () => {
-    dispatch({ type: "assetDeleteStarted" });
+    setDeleting(true);
     try {
       const res = await api.deleteAssets(deleteIds);
-      toast.success(t("Deleted {count} assets", { count: res.deleted }));
-      dispatch({ type: "selection/cleared" });
+      toast.success(`已删除 ${res.deleted} 条资产`);
+      setSelected(new Set());
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error("删除失败：" + String((e as Error)?.message ?? e));
     } finally {
-      dispatch({ type: "assetDeleteFinished" });
+      setDeleting(false);
+      setDeleteOpen(false);
     }
   };
 
   const confirmDeleteCompany = async () => {
     if (!companyDeleteTarget) return;
-    dispatch({ type: "companyDeleteStarted" });
+    setCompanyDeleting(true);
     try {
       const res = await api.deleteCompany(companyDeleteTarget.id, companyDeleteAssets);
       const msg =
         companyDeleteAssets && res.assets_deleted > 0
-          ? t("Company deleted, along with {count} assets", { count: res.assets_deleted })
-          : t("Company deleted");
+          ? `已删除企业，同时删除 ${res.assets_deleted} 条资产`
+          : "已删除企业";
       toast.success(msg);
       refresh();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error("删除失败：" + String((e as Error)?.message ?? e));
     } finally {
-      dispatch({ type: "companyDeleteFinished" });
+      setCompanyDeleting(false);
+      setCompanyDeleteTarget(null);
+      setCompanyDeleteAssets(false);
     }
   };
 
@@ -218,10 +229,20 @@ export default function AssetsPage() {
     loadMeta();
   }, [loadMeta]);
 
-  // Switching tabs resets query + page + selection, and tab, size and query changes reset the page,
-  // inside the reducer. The company switcher lives outside it, so its page reset stays here.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a company change intentionally resets server pagination.
-  React.useEffect(() => dispatch({ type: "pagination/pageChanged", page: 0 }), [companyId]);
+  // Reset query + page + selection when switching tabs
+  // biome-ignore lint/correctness/useExhaustiveDependencies: tab changes intentionally reset tab-local controls.
+  React.useEffect(() => {
+    setQuery("");
+    setDslError("");
+    setSelected(new Set());
+    setRows([]);
+    setRowsTab("");
+    setTotal(0);
+    setLoaded(false);
+  }, [tab]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: these controls intentionally reset server pagination.
+  React.useEffect(() => setPage(0), [tab, size, query]);
 
   const dslMode = query.trim() !== "";
 
@@ -231,21 +252,26 @@ export default function AssetsPage() {
     if (tab === "company") return;
     const request = ++assetsRequestRef.current;
     const dsl = query.trim();
-    dispatch({ type: "list/loadStarted" });
+    setLoading(true);
     const offset = page * size;
     const run = async () => {
       try {
-        const r = dsl
-          ? await api.searchAssets(dsl, tab, size, offset, companyId)
-          : await api.assets(tab, size, offset, companyId);
+        const r = dsl ? await api.searchAssets(dsl, tab, size, offset) : await api.assets(tab, size, offset);
         if (assetsRequestRef.current !== request) return;
-        dispatch({ type: "listLoaded", tab, rows: r.assets, total: r.total });
+        setRows(r.assets);
+        setRowsTab(tab);
+        setTotal(r.total);
+        setDslError("");
       } catch (e) {
         if (assetsRequestRef.current !== request) return;
-        dispatch({ type: "listLoadFailed", tab, error: String((e as Error)?.message ?? e) });
+        setDslError(String((e as Error)?.message ?? e));
+        setRows([]);
+        setRowsTab(tab);
+        setTotal(0);
       } finally {
         if (assetsRequestRef.current === request) {
-          dispatch({ type: "list/loadFinished" });
+          setLoading(false);
+          setLoaded(true);
         }
       }
     };
@@ -254,13 +280,13 @@ export default function AssetsPage() {
       clearTimeout(tid);
       if (assetsRequestRef.current === request) assetsRequestRef.current++;
     };
-  }, [tab, page, size, query, refreshKey, companyId]);
+  }, [tab, page, size, query, refreshKey]);
 
   React.useEffect(() => {
     if (tab === "company") return;
     const lastPage = Math.max(0, Math.ceil(total / size) - 1);
     if (page > lastPage) setPage(lastPage);
-  }, [page, size, tab, total, setPage]);
+  }, [page, size, tab, total]);
 
   const companyById = React.useMemo(() => {
     const m = new Map<number, string>();
@@ -292,37 +318,36 @@ export default function AssetsPage() {
     <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight">{t("Assets")}</h1>
+          <h1 className="text-xl font-semibold tracking-tight">资产</h1>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground tabular-nums">
-            {t("{count} assets in total", { count: totalAssets })}
+          <span className="text-sm text-muted-foreground">
+            共 <span className="tabular-nums">{totalAssets}</span> 项资产
           </span>
           {selected.size > 0 && (
             <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> {t("Delete selected ({count})", { count: selected.size })}
+              <Trash2Icon className="size-3.5" /> 删除已选 ({selected.size})
             </Button>
           )}
           <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> {t("Refresh")}
+            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> 刷新
           </Button>
           <CompanyDialog onSaved={refresh} />
         </div>
       </div>
 
-      <Tabs
-        value={tab}
-        onValueChange={(v) => {
-          setUrlTab(v);
-          dispatch({ type: "tabChanged", tab: v });
-        }}
-        className="flex min-h-0 flex-1 flex-col gap-4"
-      >
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
           <TabsList variant="default">
             {TABS.map((t) => (
               <TabsTrigger key={t.key} value={t.key}>
-                <t.icon className="size-3.5" />
+                {/* 图标按资产类型上色，跟任务页的资产徽章用同一套色 */}
+                <t.icon
+                  className="size-3.5"
+                  style={{
+                    color: t.key === "company" ? "#94a3b8" : taskAssetTypeColor(t.key as NewAssetType),
+                  }}
+                />
                 {t.label}
                 <span className="ml-1 tabular-nums text-muted-foreground">{tabCounts[t.key]}</span>
               </TabsTrigger>
@@ -330,17 +355,17 @@ export default function AssetsPage() {
           </TabsList>
         </div>
 
-        {/* Companies */}
+        {/* 企业 */}
         <TabsContent value="company" className="mt-0 flex min-h-0 flex-1 flex-col">
           <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
             <div className="min-h-0 flex-1 overflow-auto">
               <Table>
                 <TableHeader className="sticky top-0 z-10 bg-card">
                   <TableRow>
-                    <TableHead>{t("Company")}</TableHead>
-                    <TableHead className="w-24 text-right">{t("Assets")}</TableHead>
-                    <TableHead>{t("Asset scope")}</TableHead>
-                    <TableHead className="w-36 text-right">{t("Actions")}</TableHead>
+                    <TableHead>企业</TableHead>
+                    <TableHead className="w-24 text-right">资产数</TableHead>
+                    <TableHead>资产范围</TableHead>
+                    <TableHead className="w-36 text-right">操作</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -363,7 +388,7 @@ export default function AssetsPage() {
                             ))}
                           </div>
                         ) : (
-                          <span className="text-xs text-muted-foreground">{t("No scope set")}</span>
+                          <span className="text-xs text-muted-foreground">未设置范围</span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
@@ -375,9 +400,10 @@ export default function AssetsPage() {
                             size="icon"
                             className="size-7 text-muted-foreground hover:text-destructive"
                             onClick={() => {
-                              dispatch({ type: "companyDeleteRequested", company: c });
+                              setCompanyDeleteTarget(c);
+                              setCompanyDeleteAssets(false);
                             }}
-                            aria-label={t("Delete company {name}", { name: c.name })}
+                            aria-label={`删除企业 ${c.name}`}
                           >
                             <Trash2Icon className="size-3.5" />
                           </Button>
@@ -387,10 +413,22 @@ export default function AssetsPage() {
                   ))}
                   {companies.length === 0 && (
                     <TableRow>
-                      <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
-                        {t(
-                          'No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.',
-                        )}
+                      <TableCell colSpan={4} className="py-0">
+                        <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-16 text-center">
+                          <div className="flex size-11 items-center justify-center rounded-full border bg-card">
+                            <BuildingIcon className="size-5 text-muted-foreground" />
+                          </div>
+                          <div className="space-y-1.5">
+                            <p className="text-sm font-medium">还没有企业</p>
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                              填一次资产范围（域名 / IP 段），系统会自动认领命中的资产并持续归集，
+                              之后再也不用手工维护清单。
+                            </p>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            点击右上角「新增企业」开始
+                          </p>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )}
@@ -400,11 +438,11 @@ export default function AssetsPage() {
           </Card>
         </TabsContent>
 
-        {/* Root domains */}
+        {/* 根域名 */}
         <TabsContent value="root_domain" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Domain", "ICP filing", "Company", ""]}
+            cols={["", "域名", "ICP 备案", "归属企业", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -423,7 +461,7 @@ export default function AssetsPage() {
                 <TableCell className="font-mono text-xs font-medium">{a.domain}</TableCell>
                 <TableCell className="text-xs">{a.icp || "—"}</TableCell>
                 <TableCell className="text-xs">
-                  {companyName(a.company_id) || <span className="text-muted-foreground">{t("Unassigned")}</span>}
+                  {companyName(a.company_id) || <span className="text-muted-foreground">未归属</span>}
                 </TableCell>
                 <TableCell className="w-8 pl-0">
                   <Button
@@ -431,7 +469,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.domain || a.id })}
+                    aria-label={`删除资产 ${a.domain || a.id}`}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -445,7 +483,7 @@ export default function AssetsPage() {
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "IP", "C-segment", "Bound domains", "Open ports", ""]}
+            cols={["", "IP", "C段", "绑定域名", "开放端口", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -478,7 +516,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.ip || a.id })}
+                    aria-label={`删除资产 ${a.ip || a.id}`}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -488,11 +526,11 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Subdomains */}
+        {/* 子域名 */}
         <TabsContent value="subdomain" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Domain", "Root domain", "Record type", "Record value", ""]}
+            cols={["", "域名", "根域名", "解析类型", "解析值", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -520,7 +558,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.domain || a.id })}
+                    aria-label={`删除资产 ${a.domain || a.id}`}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -530,11 +568,11 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Apps */}
+        {/* 应用 */}
         <TabsContent value="app" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "App name", "Bundle ID", "Category", "ICP filing", ""]}
+            cols={["", "应用名", "Bundle ID", "分类", "ICP 备案", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -560,7 +598,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.app_name || a.id })}
+                    aria-label={`删除资产 ${a.app_name || a.id}`}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -570,11 +608,11 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Services */}
+        {/* 服务 */}
         <TabsContent value="service" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Service", "Domain", "IP", "Port", "Status", "Title", "Fingerprint", "Auth", ""]}
+            cols={["", "服务", "域名", "IP", "端口", "状态码", "标题", "指纹", "蜜罐", "认证", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -589,20 +627,19 @@ export default function AssetsPage() {
               const isHttp = a.service_type === "http";
               const svc = a.service_name || (isHttp ? "http" : "") || a.service_type || "";
               let domainCell: React.ReactNode = "—";
-              const href = isHttp ? httpHref(a.url) : undefined;
-              if (href) {
+              if (isHttp && a.url) {
                 domainCell = (
                   <a
-                    href={href}
+                    href={a.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
+                    className="text-blue-600 hover:underline dark:text-foreground/75"
                   >
                     {a.domain || a.url}
                   </a>
                 );
-              } else if (a.domain || a.url) {
-                domainCell = a.domain || a.url;
+              } else if (a.domain) {
+                domainCell = a.domain;
               }
               return (
                 <TableRow key={a.id} className={selected.has(a.id) ? "bg-muted/40" : undefined}>
@@ -621,9 +658,7 @@ export default function AssetsPage() {
                   <TableCell className="font-mono text-xs tabular-nums">{a.port || "—"}</TableCell>
                   <TableCell>
                     {a.status_code != null ? (
-                      <span
-                        className={cn("font-mono text-xs font-semibold tabular-nums", httpStatusTone(a.status_code))}
-                      >
+                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(a.status_code))}>
                         {a.status_code}
                       </span>
                     ) : (
@@ -637,12 +672,15 @@ export default function AssetsPage() {
                     <Chips items={a.technologies ?? []} />
                   </TableCell>
                   <TableCell>
+                    <HoneypotBadge score={a.honeypot_score} evidence={a.honeypot_evidence} />
+                  </TableCell>
+                  <TableCell>
                     {(a.auth ?? []).length === 0 ? (
                       <span className="text-xs text-muted-foreground">—</span>
                     ) : (
                       (a.auth ?? []).map((authItem, i) => {
                         const item = authItem as Record<string, string>;
-                        const label = item.type || item.username || t("Auth");
+                        const label = item.type || item.username || "认证";
                         return (
                           <span key={i} className="inline-flex items-center gap-1 text-[11px]">
                             <KeyRoundIcon className="size-3 text-muted-foreground" />
@@ -658,7 +696,7 @@ export default function AssetsPage() {
                       size="icon"
                       className="size-7 text-muted-foreground hover:text-destructive"
                       onClick={() => openDelete([a.id])}
-                      aria-label={t("Delete asset {name}", { name: a.url || a.id })}
+                      aria-label={`删除资产 ${a.url || a.id}`}
                     >
                       <Trash2Icon className="size-3.5" />
                     </Button>
@@ -669,11 +707,11 @@ export default function AssetsPage() {
           </AssetCard>
         </TabsContent>
 
-        {/* Endpoints */}
+        {/* 接口 */}
         <TabsContent value="endpoint" className="mt-0 flex min-h-0 flex-1 flex-col gap-2">
           {searchBox}
           <AssetCard
-            cols={["", "Method", "Full URL", "Params", ""]}
+            cols={["", "方法", "完整地址", "参数", ""]}
             loaded={loaded}
             total={total}
             page={page}
@@ -710,7 +748,7 @@ export default function AssetsPage() {
                     size="icon"
                     className="size-7 text-muted-foreground hover:text-destructive"
                     onClick={() => openDelete([a.id])}
-                    aria-label={t("Delete asset {name}", { name: a.url || a.id })}
+                    aria-label={`删除资产 ${a.url || a.id}`}
                   >
                     <Trash2Icon className="size-3.5" />
                   </Button>
@@ -721,18 +759,17 @@ export default function AssetsPage() {
         </TabsContent>
       </Tabs>
 
-      <AlertDialog open={deleteOpen} onOpenChange={(open) => dispatch({ type: "assetDeleteChanged", patch: { open } })}>
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t("Confirm delete")}</AlertDialogTitle>
+            <AlertDialogTitle>确认删除</AlertDialogTitle>
             <AlertDialogDescription>
-              {t("This will permanently delete {count} asset records. This action cannot be undone.", {
-                count: deleteIds.length,
-              })}
+              将永久删除 <span className="font-semibold tabular-nums">{deleteIds.length}</span>{" "}
+              条资产记录，此操作不可撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -741,7 +778,7 @@ export default function AssetsPage() {
               disabled={deleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {deleting ? t("Deleting…") : t("Confirm delete")}
+              {deleting ? "删除中…" : "确认删除"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -751,22 +788,17 @@ export default function AssetsPage() {
         open={!!companyDeleteTarget}
         onOpenChange={(o) => {
           if (!o) {
-            dispatch({ type: "companyDeleteDismissed" });
+            setCompanyDeleteTarget(null);
+            setCompanyDeleteAssets(false);
           }
         }}
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete company · {name}", { name: companyDeleteTarget?.name ?? "" })}
-            </AlertDialogTitle>
+            <AlertDialogTitle>删除企业 · {companyDeleteTarget?.name}</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3">
-                <p>
-                  {t(
-                    "This will permanently delete the company and its asset scope configuration. This action cannot be undone.",
-                  )}
-                </p>
+                <p>此操作将永久删除该企业及其资产范围配置，不可撤销。</p>
                 <label
                   htmlFor="delete-assets-opt"
                   className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
@@ -774,20 +806,18 @@ export default function AssetsPage() {
                   <Checkbox
                     id="delete-assets-opt"
                     checked={companyDeleteAssets}
-                    onCheckedChange={(v) => dispatch({ type: "companyDeleteAssetsChanged", deleteAssets: !!v })}
+                    onCheckedChange={(v) => setCompanyDeleteAssets(!!v)}
                   />
                   <span className="text-sm leading-snug">
-                    {t("Also delete all assets under this company")}
-                    <span className="block text-xs text-muted-foreground">
-                      {t("Leave unchecked to keep the assets and only remove the ownership")}
-                    </span>
+                    同时删除该企业下的所有资产
+                    <span className="block text-xs text-muted-foreground">不勾选则保留资产，仅取消归属关系</span>
                   </span>
                 </label>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={companyDeleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={companyDeleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               onClick={(e) => {
                 e.preventDefault();
@@ -796,7 +826,7 @@ export default function AssetsPage() {
               disabled={companyDeleting}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
-              {companyDeleting ? t("Deleting…") : t("Confirm delete")}
+              {companyDeleting ? "删除中…" : "确认删除"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -854,7 +884,7 @@ function AssetCard({
                     />
                   </TableHead>
                 ) : (
-                  <TableHead key={c + i}>{c && t(c)}</TableHead>
+                  <TableHead key={c + i}>{c}</TableHead>
                 ),
               )}
             </TableRow>
@@ -865,7 +895,7 @@ function AssetCard({
             ) : (
               <TableRow>
                 <TableCell colSpan={cols.length} className="py-12 text-center text-sm text-muted-foreground">
-                  {loaded ? t("No data.") : t("Loading…")}
+                  {loaded ? "暂无数据。" : "加载中…"}
                 </TableCell>
               </TableRow>
             )}
@@ -882,7 +912,7 @@ function AssetCard({
               <SelectGroup>
                 {PAGE_SIZES.map((n) => (
                   <SelectItem key={n} value={String(n)}>
-                    {t("{count} / page", { count: n })}
+                    {n} / 页
                   </SelectItem>
                 ))}
               </SelectGroup>
@@ -946,8 +976,8 @@ function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
   );
 }
 
-// Warnings from the backend describe pre-existing data problems (not errors in the submitted lines); the save itself
-// already succeeded. Show them longer because the user must fix specific assets — a glance at the title is not enough.
+// 后端返回的 warnings 说的是既有数据问题（不是本次提交的行有错），保存本身已经
+// 成功。给更长的停留时间，因为它需要用户去处理具体的资产，扫一眼标题不够。
 function showScopeWarnings(warnings?: string[]) {
   for (const warning of warnings ?? []) {
     toast.warning(warning, { duration: 15000 });
@@ -966,7 +996,7 @@ function savedScopeText(company: Company): string {
     .join("\n");
 }
 
-// Creating a company uses the same right-side drawer as tasks and LLM editing.
+// 新增企业使用与任务、LLM 编辑一致的右侧抽屉。
 function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [name, setName] = React.useState("");
@@ -982,11 +1012,11 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
 
   const submit = async () => {
     if (!name.trim()) {
-      toast.error(t("Please enter a company name"));
+      toast.error("请填写企业名称");
       return;
     }
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error("请修正无效的资产范围");
       return;
     }
     setBusy(true);
@@ -994,15 +1024,14 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
       const res = await api.createCompany(name.trim(), parsedScope.rules);
       const added = res.scope_added ?? 0;
       const invalid = res.scope_invalid ?? 0;
-      if (invalid > 0)
-        toast.warning(t("Company created, {added} scopes added; {invalid} invalid lines", { added, invalid }));
-      else toast.success(t("Company created, {added} scopes added", { added }));
+      if (invalid > 0) toast.warning(`已创建企业，添加 ${added} 条范围；${invalid} 行无效`);
+      else toast.success(`已创建企业，添加 ${added} 条范围`);
       setOpen(false);
       onSaved();
     } catch (e) {
       const msg = String((e as Error)?.message ?? e);
-      if (/:\s*409$/.test(msg)) toast.error(t("Company already exists; try a different name"));
-      else toast.error(t("Save failed: {error}", { error: msg }));
+      if (/:\s*409$/.test(msg)) toast.error("企业已存在，请换个名称");
+      else toast.error(`保存失败：${msg}`);
     } finally {
       setBusy(false);
     }
@@ -1012,25 +1041,21 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <Button size="sm">
-          <BuildingIcon data-icon="inline-start" /> {t("Add company")}
+          <BuildingIcon data-icon="inline-start" /> 新增企业
         </Button>
       </SheetTrigger>
       <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[520px]! sm:max-w-[520px]!">
         <SheetHeader className="border-b p-6">
-          <SheetTitle>{t("Add company")}</SheetTitle>
-          <SheetDescription>
-            {t(
-              "Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically assign assets.",
-            )}
-          </SheetDescription>
+          <SheetTitle>新增企业</SheetTitle>
+          <SheetDescription>配置企业及其资产范围。关键词只作为 Agent 提示，不会自动归属资产。</SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto p-6">
           <FieldGroup>
             <Field>
-              <FieldLabel htmlFor="cn-name">{t("Company name")}</FieldLabel>
+              <FieldLabel htmlFor="cn-name">企业名称</FieldLabel>
               <Input
                 id="cn-name"
-                placeholder={t("e.g. Acme Corp (name must be unique)")}
+                placeholder="如 Acme Corp（名称唯一）"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -1040,10 +1065,10 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
         </div>
         <SheetFooter className="flex-row justify-end gap-2 border-t p-4">
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            取消
           </Button>
           <Button onClick={submit} disabled={busy || !name.trim() || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Save")}
+            {busy ? "保存中…" : "保存"}
           </Button>
         </SheetFooter>
       </SheetContent>
@@ -1051,7 +1076,7 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   );
 }
 
-// Edit (overwrite) asset scope dialog
+// 编辑（覆盖）资产范围弹窗
 function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [scopeText, setScopeText] = React.useState("");
@@ -1071,20 +1096,20 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
 
   const submit = async () => {
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error("请修正无效的资产范围");
       return;
     }
     setBusy(true);
     try {
       const res = await api.updateCompanyScope(company.id, parsedScope.rules, reason);
       const errCount = res.invalid ?? 0;
-      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
-      else toast.success(t("Scope updated, {count} entries in total", { count: res.added }));
+      if (errCount > 0) toast.warning(`已保存；${errCount} 行无效`);
+      else toast.success(`范围已更新，共 ${res.added} 条`);
       showScopeWarnings(res.warnings);
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(`保存失败：${String((e as Error)?.message ?? e)}`);
     } finally {
       setBusy(false);
     }
@@ -1094,16 +1119,14 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-7">
-          {t("Edit")}
+          编辑
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("Edit asset scope · {name}", { name: company.name })}</DialogTitle>
+          <DialogTitle>编辑资产范围 · {company.name}</DialogTitle>
           <DialogDescription>
-            {t(
-              "Saving replaces all existing scopes. ICP matches assets exactly; company keywords only serve as agent hints.",
-            )}
+            编辑后将替换全部现有范围。ICP 精确匹配资产，企业关键词仅作为 Agent 提示。
           </DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
@@ -1114,10 +1137,10 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
             parsed={parsedScope}
           />
           <Field>
-            <FieldLabel htmlFor="es-reason">{t("Attribution basis (optional)")}</FieldLabel>
+            <FieldLabel htmlFor="es-reason">归属依据（可选）</FieldLabel>
             <Input
               id="es-reason"
-              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              placeholder="如 证书 / whois / ASN 佐证"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
@@ -1125,10 +1148,10 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            取消
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Overwrite save")}
+            {busy ? "保存中…" : "覆盖保存"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1136,7 +1159,7 @@ function EditScopeDialog({ company, onSaved }: { company: Company; onSaved: () =
   );
 }
 
-// Append asset scope dialog
+// 追加资产范围弹窗
 function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [scopeText, setScopeText] = React.useState("");
@@ -1152,24 +1175,24 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
 
   const submit = async () => {
     if (parsedScope.rules.length === 0) {
-      toast.error(t("Please enter the scopes to append"));
+      toast.error("请填写要追加的范围");
       return;
     }
     if (parsedScope.errors.length > 0) {
-      toast.error(t("Please fix the invalid asset scope"));
+      toast.error("请修正无效的资产范围");
       return;
     }
     setBusy(true);
     try {
       const res = await api.addCompanyScope(company.id, parsedScope.rules, reason);
       const errCount = res.invalid ?? 0;
-      if (errCount > 0) toast.warning(t("Saved; {count} invalid lines", { count: errCount }));
-      else toast.success(t("Appended {count} scopes", { count: res.added }));
+      if (errCount > 0) toast.warning(`已保存；${errCount} 行无效`);
+      else toast.success(`已追加 ${res.added} 条范围`);
       showScopeWarnings(res.warnings);
       setOpen(false);
       onSaved();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: String((e as Error)?.message ?? e) }));
+      toast.error(`保存失败：${String((e as Error)?.message ?? e)}`);
     } finally {
       setBusy(false);
     }
@@ -1179,17 +1202,13 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="h-7">
-          {t("Append")}
+          追加
         </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t("Append asset scope · {name}", { name: company.name })}</DialogTitle>
-          <DialogDescription>
-            {t(
-              "New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.",
-            )}
-          </DialogDescription>
+          <DialogTitle>追加资产范围 · {company.name}</DialogTitle>
+          <DialogDescription>新范围会追加到现有范围。ICP 精确匹配资产，企业关键词仅作为 Agent 提示。</DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
           <ScopeTextEditor
@@ -1199,10 +1218,10 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
             parsed={parsedScope}
           />
           <Field>
-            <FieldLabel htmlFor="as-reason">{t("Attribution basis (optional)")}</FieldLabel>
+            <FieldLabel htmlFor="as-reason">归属依据（可选）</FieldLabel>
             <Input
               id="as-reason"
-              placeholder={t("e.g. certificate / whois / ASN evidence")}
+              placeholder="如 证书 / whois / ASN 佐证"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
@@ -1210,13 +1229,38 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
         </FieldGroup>
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>
-            {t("Cancel")}
+            取消
           </Button>
           <Button onClick={submit} disabled={busy || parsedScope.rules.length === 0 || parsedScope.errors.length > 0}>
-            {busy ? t("Saving…") : t("Append")}
+            {busy ? "保存中…" : "追加"}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+// 批 6 L1 蜜罐静态签名徽标：score≥0.9 红色、其余 >0 黄色，0 不显示。
+function HoneypotBadge({ score, evidence }: { score?: number; evidence?: string }) {
+  if (!score || score <= 0) {
+    return <span className="text-xs text-muted-foreground">—</span>;
+  }
+  let sigs = evidence || "";
+  try {
+    const parsed = JSON.parse(evidence || "[]") as unknown;
+    if (Array.isArray(parsed) && parsed.length > 0) sigs = parsed.join("\n");
+  } catch {
+    /* 证据非 JSON 数组时按原文展示 */
+  }
+  const high = score >= 0.9;
+  return (
+    <span
+      title={`蜜罐评分 ${score.toFixed(2)}\n命中签名:\n${sigs}`}
+      className={cn(
+        "inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none",
+        high ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700",
+      )}
+    >
+      {high ? "蜜罐" : "疑似"}
+    </span>
   );
 }

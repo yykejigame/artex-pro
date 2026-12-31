@@ -27,13 +27,19 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/archivestore"
+	"github.com/Autumn-27/artex/c2"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/egress"
+	"github.com/Autumn-27/artex/httpgzip"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/kb"
 	"github.com/Autumn-27/artex/llmpool"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/artex/report"
+	"github.com/Autumn-27/artex/session"
+	stagepkg "github.com/Autumn-27/artex/stage"
 	"github.com/Autumn-27/artex/traffic"
+	"github.com/Autumn-27/artex/tunnel"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -177,6 +183,25 @@ type Server struct {
 	archiveStore    *archivestore.Store
 	archiveStoreErr error
 	side            *sideQuestionState
+	// --- fields added while merging Pro 0.4.12 ---
+	listenAddr        string // actually bound listen address (land-line panel)
+	dataDir           string // data root (tools/, proxy-pool/ live under it)
+	gate              *Gate
+	stage             *stagepkg.Manager
+	sessReg           *session.Registry
+	sessStore         *db.SessionStore
+	credStore         *db.CredentialStore
+	tunnels           *tunnel.Manager
+	reverse           *PenelopeHandler
+	c2Store           *db.C2Store
+	kbCuratorMu       sync.Mutex
+	kbCuratorFired    map[int64]bool
+	c2mgr             *c2.Manager
+	c2ApprovalTimeout time.Duration
+	c2ApproveMu       sync.Mutex
+	c2ApproveCancels  map[int64]context.CancelFunc
+	authLimit         authLimiter
+	kb                *kb.Client
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -323,9 +348,29 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)
 		warnBrokenSkills(s.skillDir) // surface skills whose frontmatter silently failed to parse
 		s.seedOrchestrationTools()   // seed P2 cross-task orchestration tools into the tools table (bindable per agent)
+		s.seedFusionKBTools()        // fusion: kb_search/kb_get/kb_add rows -> Pro KB schema + default bindings
+		s.initStage(dataDir)           // Pro 受管文件投递暂存
+		s.seedStageShareTool()
+		s.initSessions()               // Pro 立足点会话子系统
+		s.seedSessionTools()
+		s.initCredentials()            // Pro 凭据一等实体
+		s.seedCredentialTools()
+		s.initTunnels(dataDir)         // Pro 多层代理隧道
+		s.seedTunnelTools()
+		s.initReverse(dataDir)         // Pro 反弹 handler
+		s.seedReverseTools()
+		s.initC2()                     // Pro 内置 C2
+		s.seedC2Tools()
+		s.seedOperationalToolBindings()
+		s.seedHoneypotL3Bindings()
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
+		if err := s.seedFindingVerifier(); err != nil {
+			log.Printf("[verifier] seed: %v", err)
+		}
+		s.seedKBCuratorAgent()      // 「入库员」 agent：验证通过的 finding 自动沉淀进知识库
+		s.fixKBCuratorToolBinding() // 老库里 kb_search 的 agents 不含入库员，补一次
 		go s.evidenceStore().RunGC(s.ctx)
 		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
 		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
@@ -1189,9 +1234,159 @@ func (s *Server) Handler() http.Handler {
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
-	api := cors(s.requireAuth(mux))
+
+	// --- routes merged from Pro 0.4.12 ---
+	mux.HandleFunc("POST /api/auth/refresh", s.authRefresh)
+	mux.HandleFunc("POST /api/auth/logout", s.authLogout)
+	mux.HandleFunc("POST /api/guest/access", s.authGuestConfig)
+	mux.HandleFunc("GET /api/guest/access", s.authGuestStatus)
+	mux.HandleFunc("GET /api/me", s.authMe)
+	mux.HandleFunc("POST /api/sse-ticket", s.sseTicket)
+	mux.HandleFunc("GET /api/system/resources", s.systemResourcesHandler)
+	mux.HandleFunc("GET /api/system/network", s.systemNetworkGet)
+	mux.HandleFunc("POST /api/system/network", s.systemNetworkSet)
+	mux.HandleFunc("POST /api/system/restart", s.systemRestart)
+	mux.HandleFunc("GET /api/sidebar-status", s.sidebarStatusHandler)
+	mux.HandleFunc("GET /api/mcp/presets", s.mcpPresetsHandler)
+	mux.HandleFunc("DELETE /api/logs", s.clearLogs)
+	mux.HandleFunc("GET /api/egress/proxies", s.egressList)
+	mux.HandleFunc("POST /api/egress/proxies", s.egressCreate)
+	mux.HandleFunc("PUT /api/egress/proxies/{id}", s.egressUpdate)
+	mux.HandleFunc("DELETE /api/egress/proxies/{id}", s.egressDelete)
+	mux.HandleFunc("POST /api/egress/proxies/{id}/activate", s.egressActivate)
+	mux.HandleFunc("GET /api/proxy-pool", s.proxyPoolState)
+	mux.HandleFunc("POST /api/proxy-pool/enable", s.proxyPoolEnable)
+	mux.HandleFunc("POST /api/proxy-pool/disable", s.proxyPoolDisable)
+	mux.HandleFunc("POST /api/proxy-pool/switch", s.proxyPoolSwitch)
+	mux.HandleFunc("POST /api/proxy-pool/detect-upstream", s.proxyPoolDetectUpstream)
+	mux.HandleFunc("POST /api/proxy-pool/test", s.proxyPoolTest)
+	mux.HandleFunc("POST /api/proxy-pool/rotate", s.proxyPoolRotateNow)
+	mux.HandleFunc("POST /api/proxy-pool/autoswitch", s.proxyPoolSetAutoSwitch)
+	mux.HandleFunc("POST /api/proxy-pool/gateway", s.proxyPoolSetGateway)
+	mux.HandleFunc("POST /api/proxy-pool/static", s.proxyPoolSetStatic)
+	mux.HandleFunc("POST /api/proxy-pool/gateway/refresh", s.proxyPoolRefreshGateway)
+	mux.HandleFunc("POST /api/proxy-pool/gateway/rotate-sid", s.proxyPoolRotateSID)
+	mux.HandleFunc("GET /api/tasks/{id}/cleanup", s.taskCleanupScan)
+	mux.HandleFunc("POST /api/tasks/{id}/cleanup", s.taskCleanupRun)
+	mux.HandleFunc("GET /api/maintenance/cleanup", s.getCleanup)
+	// mux.HandleFunc("GET /api/update/check", s.updateCheck)
+	// mux.HandleFunc("POST /api/update/apply", s.updateApply)
+	// mux.HandleFunc("POST /api/update/rollback", s.updateRollback)
+	// mux.HandleFunc("GET /api/update/stream", s.updateStream)
+	mux.HandleFunc("GET /api/license/status", s.licenseStatus)
+	mux.HandleFunc("POST /api/license/activate", s.licenseActivate)
+	mux.HandleFunc("GET /api/tasks/{id}/pending-scope", s.pendingScopeList)                    // 期 4:待授权网段列表
+	mux.HandleFunc("POST /api/pending-scope/{id}/decide", s.pendingScopeDecide)                // 期 4:审批扩 scope
+	mux.HandleFunc("POST /api/tasks/{id}/pending-scope/approve-all", s.pendingScopeApproveAll) // 期 4:一键批准全部待授权网段
+	mux.HandleFunc("GET /api/tasks/{id}/steer", s.taskSteerStatus)                             // 能不能插话：在跑的意图 + 排队数
+	mux.HandleFunc("POST /api/tasks/{id}/steer", s.taskSteer)                                  // 不打断地插一句话（worker 下一步工具调用前生效）
+	mux.HandleFunc("GET /api/tasks/{id}/experts", s.pgTaskExperts)                             // 触发式专家的运行列表（会话面板「专家」分组）
+	mux.HandleFunc("GET /api/exploration/findings/{id}/checks", s.listFindingChecks)
+	mux.HandleFunc("POST /api/exploration/findings/{id}/checks", s.startFindingCheck)
+	mux.HandleFunc("GET /api/exploration/attack-path", s.attackPath)
+	mux.HandleFunc("GET /api/exploration/attack-graph", s.attackGraph)
+	mux.HandleFunc("DELETE /api/exploration/main-session", s.deleteMainSession)
+	mux.HandleFunc("POST /api/settings/proxy/test", s.testEgressProxy)
+	mux.HandleFunc("GET /api/settings/update-network", s.getUpdateSettings)
+	mux.HandleFunc("PUT /api/settings/update-network", s.putUpdateSettings)
+	mux.HandleFunc("GET /api/armor/status", s.armorStatus)
+	mux.HandleFunc("GET /api/armor/fallback", s.armorFallbackGet)
+	mux.HandleFunc("POST /api/armor/fallback", s.armorFallbackSet)
+	mux.HandleFunc("GET /api/armor/rerun", s.armorRerunGet)
+	mux.HandleFunc("POST /api/armor/rerun", s.armorRerunSet)
+	mux.HandleFunc("POST /api/armor/normalize", s.armorNormalizePreview)
+	mux.HandleFunc("GET /api/armor/refusal-samples", s.armorRefusalSamples)
+	mux.HandleFunc("POST /api/armor/ai-rewrite", s.armorAIRewrite)
+	mux.HandleFunc("POST /api/armor/ai-propose-rules", s.armorAIProposeRules)
+	mux.HandleFunc("POST /api/armor/rules/toggle", s.armorRuleToggleDual)
+	mux.HandleFunc("DELETE /api/armor/rules", s.armorRuleDeleteDual)
+	mux.HandleFunc("GET /api/armor/presets/{id}", s.armorPresetGet)
+	mux.HandleFunc("PUT /api/armor/presets/{id}", s.armorPresetUpdate)
+	mux.HandleFunc("POST /api/armor/presets/{id}/apply", s.armorPresetApply)
+	mux.HandleFunc("POST /api/tasks/{id}/chat/rewind", s.taskChatRewind)
+	mux.HandleFunc("POST /api/conversations/{id}/rewind", s.pgRewindConversation)
+	mux.HandleFunc("GET /api/vps", s.pgListVPS)
+	mux.HandleFunc("POST /api/vps", s.pgCreateVPS)
+	mux.HandleFunc("PATCH /api/vps/{id}", s.pgUpdateVPS)
+	mux.HandleFunc("DELETE /api/vps/{id}", s.pgDeleteVPS)
+	mux.HandleFunc("POST /api/vps/{id}/check", s.pgCheckVPS)
+	mux.HandleFunc("GET /api/tools/nuclei-templates", s.nucleiTemplateStatsHandler)
+	mux.HandleFunc("POST /api/mcp/probe", s.probeMCP) // 存库前探连通性
+	mux.HandleFunc("GET /api/kb/status", s.kbStatus)
+	mux.HandleFunc("GET /api/kb/export", s.kbExport)
+	mux.HandleFunc("POST /api/kb/import", s.kbImport)
+	mux.HandleFunc("GET /api/kb/entry", s.kbEntry)
+	mux.HandleFunc("GET /api/tasks/{id}/kb-candidates", s.kbTaskCandidates)
+	mux.HandleFunc("POST /api/kb/entry", s.kbCreateEntry)
+	mux.HandleFunc("GET /api/kb/sources", s.kbListSources)
+	mux.HandleFunc("POST /api/kb/sources", s.kbSaveSources)
+	mux.HandleFunc("POST /api/kb/sync", s.kbSync)
+	mux.HandleFunc("POST /api/kb/test-source", s.kbProbeSource)
+	mux.HandleFunc("GET /api/kb/backups", s.kbBackupList)
+	mux.HandleFunc("POST /api/kb/backups", s.kbBackupCreate)
+	mux.HandleFunc("GET /api/kb/backups/{name}", s.kbBackupDownload)
+	mux.HandleFunc("DELETE /api/kb/backups/{name}", s.kbBackupDelete)
+	mux.HandleFunc("POST /api/kb/restore", s.kbRestore)
+	mux.HandleFunc("POST /api/kb/clear", s.kbClear)
+	mux.HandleFunc("GET /api/kb/share-tokens", s.kbShareTokenList)
+	mux.HandleFunc("POST /api/kb/share-tokens", s.kbShareTokenCreate)
+	mux.HandleFunc("POST /api/kb/share-tokens/{id}/revoke", s.kbShareTokenRevoke)
+	mux.HandleFunc("DELETE /api/kb/share-tokens/{id}", s.kbShareTokenDelete)
+	mux.HandleFunc("PUT /api/skills/{name}/category", s.setSkillCategory) // 页面分类覆盖（sidecar，不回写 SKILL.md）
+	mux.HandleFunc("GET /api/skills/search", s.searchSkillDocs)           // 技能内容全文检索（纯 PG 读，不触发磁盘扫描）
+	mux.HandleFunc("POST /api/skills/reindex", s.reindexSkillDocs)        // 手动重建全文索引
+	mux.HandleFunc("DELETE /api/intercept/history", s.interceptClearHistory)
+	mux.HandleFunc("GET /api/guard/auto-allow", s.guardAutoAllowGet)
+	mux.HandleFunc("PUT /api/guard/auto-allow", s.guardAutoAllowSet)
+	mux.HandleFunc("POST /api/stage", s.stageCreate)
+	mux.HandleFunc("GET /api/stage", s.stageList)
+	mux.HandleFunc("DELETE /api/stage/{token}", s.stageDelete)
+	mux.HandleFunc("GET /api/sessions", s.intranetListSessions)
+	mux.HandleFunc("GET /api/sessions/{id}", s.intranetGetSession)
+	mux.HandleFunc("POST /api/sessions/{id}/exec", s.intranetExec)
+	mux.HandleFunc("POST /api/sessions/{id}/eval", s.intranetEval)
+	mux.HandleFunc("POST /api/sessions/{id}/fileop", s.intranetFileOp)
+	mux.HandleFunc("POST /api/sessions/{id}/probe", s.intranetProbeSession)
+	mux.HandleFunc("POST /api/sessions/{id}/list", s.intranetListDir)
+	mux.HandleFunc("POST /api/sessions/{id}/read", s.intranetReadFile)
+	mux.HandleFunc("POST /api/sessions/{id}/write", s.intranetWriteFile)
+	mux.HandleFunc("GET /api/sessions/{id}/download", s.intranetDownloadFile)
+	mux.HandleFunc("DELETE /api/sessions/{id}", s.intranetDeleteSession)
+	mux.HandleFunc("POST /api/sessions/{id}/handoff", s.sessionHandoff) // 期 4:外网→内网任务移交
+	mux.HandleFunc("GET /api/webshell", s.webshellList)
+	mux.HandleFunc("POST /api/webshell", s.webshellCreate)
+	mux.HandleFunc("PATCH /api/webshell/{id}", s.webshellUpdate)
+	mux.HandleFunc("DELETE /api/webshell/{id}", s.webshellDelete)
+	mux.HandleFunc("POST /api/webshell/{id}/test", s.webshellTest)
+	mux.HandleFunc("POST /api/webshell/{id}/chat", s.webshellChat) // 开一个绑定该马的 AI 会话
+	mux.HandleFunc("GET /api/webshell/{id}/history", s.webshellHistory)
+	mux.HandleFunc("DELETE /api/webshell/{id}/history", s.webshellClearHistory)
+	mux.HandleFunc("POST /api/webshell/{id}/register-asset", s.webshellRegisterAsset)
+	mux.HandleFunc("GET /api/c2/listeners", s.c2ListListeners)
+	mux.HandleFunc("POST /api/c2/listeners", s.c2CreateListener)
+	mux.HandleFunc("POST /api/c2/listeners/{id}/start", s.c2StartListener)
+	mux.HandleFunc("POST /api/c2/listeners/{id}/stop", s.c2StopListener)
+	mux.HandleFunc("DELETE /api/c2/listeners/{id}", s.c2DeleteListener)
+	mux.HandleFunc("GET /api/c2/listeners/{id}/payload", s.c2ListenerPayload)
+	mux.HandleFunc("GET /api/c2/sessions", s.c2ListSessions)
+	mux.HandleFunc("DELETE /api/c2/sessions/{id}", s.c2DeleteSession)
+	mux.HandleFunc("POST /api/c2/sessions/{id}/tasks", s.c2CreateTask)
+	mux.HandleFunc("POST /api/c2/sessions/{id}/chat", s.c2Chat)
+	mux.HandleFunc("GET /api/c2/sessions/{id}/files", s.c2ListFiles)
+	mux.HandleFunc("GET /api/c2/tasks", s.c2ListTasks)
+	mux.HandleFunc("POST /api/c2/tasks/{id}/cancel", s.c2CancelTask)
+	mux.HandleFunc("GET /api/c2/events", s.c2ListEvents)
+	mux.HandleFunc("GET /api/tunnels", s.intranetListTunnels)
+	mux.HandleFunc("POST /api/tunnels/{id}/teardown", s.intranetTeardownTunnel)
+	mux.HandleFunc("GET /api/credentials", s.intranetListCredentials)
+	mux.HandleFunc("GET /api/intranet/topology", s.intranetTopology)
+
+	api := cors(s.requireAuth(s.requireLicense(mux)))
 	root := http.NewServeMux()
-	root.Handle("/api/", api)
+	// Only the API is compressed on the way out. The embedded frontend serves
+	// its scripts pre-gzipped with a validator per representation, so wrapping
+	// it would gzip those bytes twice.
+	root.Handle("/api/", httpgzip.Middleware(api))
 	webui := s.webuiHandler()
 	root.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		// Document-only headers; the shared ones come from securityHeaders.

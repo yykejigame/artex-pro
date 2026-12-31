@@ -1,23 +1,28 @@
 "use client";
 
 import * as React from "react";
-
-import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon, Globe2Icon, BookOpenIcon } from "lucide-react";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Switch } from "@/components/ui/switch";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { intlLocale, t } from "@/i18n";
-import { api } from "@/lib/api";
-import type { Agent, MCPServer, MCPTool } from "@/lib/types";
+import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetDescription,
+} from "@/components/ui/sheet";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { api, type McpPreset } from "@/lib/api";
+import type { MCPServer, MCPTool, Agent } from "@/lib/types";
+import { MCPInstallGuide } from "./_components/install-guide";
 
 type Transport = "stdio" | "http" | "sse";
 type FormState = {
@@ -28,7 +33,6 @@ type FormState = {
   url: string;
   env: string;
   insecure: boolean;
-  timeoutSeconds: string;
 };
 const emptyForm: FormState = {
   name: "",
@@ -38,7 +42,6 @@ const emptyForm: FormState = {
   url: "",
   env: "",
   insecure: false,
-  timeoutSeconds: "",
 };
 
 export default function MCPPage() {
@@ -49,29 +52,49 @@ export default function MCPPage() {
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<MCPServer | null>(null); // null = add mode
   const [tab, setTab] = React.useState<"config" | "tools">("config");
+  // 安装说明抽屉：给「还没配、不知道从哪下手」的人看，与编辑表单分开，
+  // 免得在配置过程中被一段文档挤走视野。
+  const [guideOpen, setGuideOpen] = React.useState(false);
   const [form, setForm] = React.useState<FormState>(emptyForm);
   const [saving, setSaving] = React.useState(false);
   const [tools, setTools] = React.useState<MCPTool[]>([]);
   const [toolsLoading, setToolsLoading] = React.useState(false);
   const [refreshing, setRefreshing] = React.useState(false);
+  // 内置 MCP（fofa）能不能用：取决于包里有没有 Python。
+  // 缺了就提示一句，否则用户只会发现"卡片不见了"却不知道为什么。
+  const [builtinStatus, setBuiltinStatus] = React.useState<{
+    python_found: boolean;
+    python: string;
+    hasFofaRecord: boolean;
+  } | null>(null);
+
+  // 一次性检查内置依赖（不需要轮询，装不装 Python 不会变）
+  React.useEffect(() => {
+    Promise.all([api.mcpPresets(), api.mcpServers()])
+      .then(([p, list]) => {
+        setBuiltinStatus({
+          python_found: p.python_found,
+          python: p.python,
+          hasFofaRecord: (list ?? []).some((m) => m.name === "fofa"),
+        });
+      })
+      .catch(() => {});
+  }, []);
 
   const load = React.useCallback(() => {
-    api
-      .agents()
-      .then(setAgents)
-      .catch((error) => console.error("Failed to load agents for MCP server visibility:", error));
+    api.agents().then(setAgents).catch(() => {});
     api
       .mcpServers()
       .then((ss) => {
         setServers(ss);
-        ss.forEach((s) => {
-          void api
+        ss.forEach((s) =>
+          api
             .resourceVisibility("mcp", s.id)
             .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch((error) => console.error(`Failed to load visibility for MCP server ${s.id}:`, error));
-        });
+            .catch(() => {}),
+        );
       })
-      .catch((error) => console.error("Failed to load MCP servers:", error));
+      .catch(() => {});
   }, []);
   React.useEffect(() => {
     load();
@@ -108,6 +131,31 @@ export default function MCPPage() {
     setOpen(true);
   }
 
+  // 从安装说明「填入表单」：带着那一组的配置打开新建表单，用户只需改掉占位符。
+  function fillFromGuide(c: {
+    name: string;
+    transport: Transport;
+    command?: string;
+    args?: string[];
+    url?: string;
+    env?: Record<string, string>;
+  }) {
+    setEditing(null);
+    setForm({
+      name: c.name,
+      transport: c.transport,
+      command: c.command ?? "",
+      args: (c.args ?? []).join(" "),
+      url: c.url ?? "",
+      env: envToText(c.env),
+      insecure: false,
+    });
+    setTools([]);
+    setTab("config");
+    setGuideOpen(false);
+    setOpen(true);
+  }
+
   function openEdit(s: MCPServer) {
     setEditing(s);
     setForm({
@@ -118,11 +166,10 @@ export default function MCPPage() {
       url: s.url ?? "",
       env: envToText(s.env),
       insecure: s.insecure ?? false,
-      timeoutSeconds: s.timeout_seconds ? String(s.timeout_seconds) : "",
     });
     setTab("config");
     setOpen(true);
-    void loadTools(s.id);
+    loadTools(s.id);
   }
 
   async function loadTools(id: number) {
@@ -138,15 +185,15 @@ export default function MCPPage() {
 
   async function saveForm() {
     if (!form.name.trim()) {
-      toast.error(t("Please fill in the name"));
+      toast.error("请填写名称");
       return;
     }
     if (form.transport === "stdio" && !form.command.trim()) {
-      toast.error(t("Please fill in the command"));
+      toast.error("请填写命令");
       return;
     }
     if (form.transport !== "stdio" && !form.url.trim()) {
-      toast.error(t("Please fill in the remote URL"));
+      toast.error("请填写远程 URL");
       return;
     }
     setSaving(true);
@@ -158,11 +205,8 @@ export default function MCPPage() {
               url: form.url.trim(),
               command: "",
               args: [] as string[],
-              env: parseEnv(form.env), // in remote mode env holds request headers
+              env: parseEnv(form.env), // 远程模式下 env 即请求头
               insecure: form.insecure,
-              ...(Number.isFinite(Number(form.timeoutSeconds)) && Number(form.timeoutSeconds) > 0
-                ? { timeout_seconds: Number(form.timeoutSeconds) }
-                : {}),
             }
           : {
               transport: "stdio" as const,
@@ -177,11 +221,11 @@ export default function MCPPage() {
         enabled: editing ? editing.enabled : true,
         ...base,
       });
-      toast.success(editing ? t("Saved") : t("MCP server added"));
+      toast.success(editing ? "已保存" : "已添加 MCP 服务器");
       if (!editing) setOpen(false);
       load();
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+      toast.error("保存失败：" + (e as Error).message);
     } finally {
       setSaving(false);
     }
@@ -191,12 +235,12 @@ export default function MCPPage() {
     if (!editing) return;
     setRefreshing(true);
     try {
-      const found = await api.refreshMcpServer(editing.id);
-      setTools(found);
-      toast.success(t("Found {count} tools", { count: found.length }));
+      const t = await api.refreshMcpServer(editing.id);
+      setTools(t);
+      toast.success(`发现 ${t.length} 个工具`);
       load();
     } catch (e) {
-      toast.error(t("Refresh failed: {error}", { error: (e as Error).message }));
+      toast.error("刷新失败：" + (e as Error).message);
     } finally {
       setRefreshing(false);
     }
@@ -205,11 +249,11 @@ export default function MCPPage() {
   async function removeServer(s: MCPServer) {
     try {
       await api.deleteMcpServer(s.id);
-      toast.success(t("Deleted: {name}", { name: s.name }));
+      toast.success(`已删除：${s.name}`);
       setOpen(false);
       load();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
+      toast.error("删除失败：" + (e as Error).message);
     }
   }
 
@@ -218,7 +262,7 @@ export default function MCPPage() {
       await api.saveMcpServer({ ...s, enabled: !s.enabled });
       load();
     } catch (e) {
-      toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
+      toast.error("操作失败：" + (e as Error).message);
     }
   }
 
@@ -226,14 +270,10 @@ export default function MCPPage() {
     const on = (visibility[serverId] ?? []).includes(agentId);
     try {
       await api.toggleVisibility(agentId, "mcp", serverId, !on);
-      toast.success(
-        on
-          ? t('Revoked visibility from "{agent}"', { agent: agentName })
-          : t('Granted visibility to "{agent}"', { agent: agentName }),
-      );
+      toast.success(`${on ? "取消" : "授予"}「${agentName}」可见`);
       load();
     } catch (e) {
-      toast.error(t("Operation failed: {error}", { error: (e as Error).message }));
+      toast.error("操作失败：" + (e as Error).message);
     }
   }
 
@@ -241,33 +281,33 @@ export default function MCPPage() {
     return (
       <div className="grid gap-4 py-4">
         <div className="grid gap-2">
-          <Label>{t("Transport")}</Label>
+          <Label>传输方式</Label>
           <div className="flex gap-2">
             <Button
               type="button"
               variant={form.transport === "stdio" ? "default" : "outline"}
               onClick={() => setF({ transport: "stdio" })}
             >
-              {t("stdio (local)")}
+              stdio（本地）
             </Button>
             <Button
               type="button"
               variant={form.transport === "http" ? "default" : "outline"}
               onClick={() => setF({ transport: "http" })}
             >
-              {t("http (remote)")}
+              http（远程）
             </Button>
             <Button
               type="button"
               variant={form.transport === "sse" ? "default" : "outline"}
               onClick={() => setF({ transport: "sse" })}
             >
-              {t("sse (legacy)")}
+              sse（旧版）
             </Button>
           </div>
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="m-name">{t("Name")}</Label>
+          <Label htmlFor="m-name">名称</Label>
           <Input
             id="m-name"
             placeholder="filesystem"
@@ -278,7 +318,7 @@ export default function MCPPage() {
         {form.transport === "stdio" ? (
           <>
             <div className="grid gap-2">
-              <Label htmlFor="m-cmd">{t("Command")}</Label>
+              <Label htmlFor="m-cmd">命令</Label>
               <Input
                 id="m-cmd"
                 className="font-mono"
@@ -288,7 +328,7 @@ export default function MCPPage() {
               />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="m-args">{t("Arguments (space-separated)")}</Label>
+              <Label htmlFor="m-args">参数（空格分隔）</Label>
               <Input
                 id="m-args"
                 className="font-mono"
@@ -300,7 +340,7 @@ export default function MCPPage() {
           </>
         ) : (
           <div className="grid gap-2">
-            <Label htmlFor="m-url">{t("Remote URL")}</Label>
+            <Label htmlFor="m-url">远程 URL</Label>
             <Input
               id="m-url"
               className="font-mono"
@@ -308,35 +348,27 @@ export default function MCPPage() {
               value={form.url}
               onChange={(e) => setF({ url: e.target.value })}
             />
-            <div className="flex items-center gap-2 text-sm">
+            <label className="flex items-center gap-2 text-sm">
               <Checkbox
-                aria-label={t("Skip TLS certificate verification (self-signed certs)")}
                 checked={form.insecure}
                 onCheckedChange={(v) => setF({ insecure: v === true })}
               />
-              {t("Skip TLS certificate verification (self-signed certs)")}
-            </div>
-            <Label htmlFor="m-timeout">{t("Request timeout (seconds, default 120)")}</Label>
-            <Input
-              id="m-timeout"
-              type="number"
-              min={5}
-              placeholder="120"
-              value={form.timeoutSeconds}
-              onChange={(e) => setF({ timeoutSeconds: e.target.value })}
-            />
+              跳过 TLS 证书校验（自签证书）
+            </label>
           </div>
         )}
         <div className="grid gap-2">
           <Label htmlFor="m-env">
             {form.transport !== "stdio"
-              ? t("Request headers (one KEY=VALUE per line, e.g. Authorization=Bearer xxx)")
-              : t("Environment variables (one KEY=VALUE per line)")}
+              ? "请求头（每行 KEY=VALUE，如 Authorization=Bearer xxx）"
+              : "环境变量（每行 KEY=VALUE）"}
           </Label>
           <Textarea
             id="m-env"
             className="font-mono"
-            placeholder={form.transport !== "stdio" ? "Authorization=Bearer xxxx" : "API_KEY=xxxx\nFOO=bar"}
+            placeholder={
+              form.transport !== "stdio" ? "Authorization=Bearer xxxx" : "API_KEY=xxxx\nFOO=bar"
+            }
             value={form.env}
             onChange={(e) => setF({ env: e.target.value })}
           />
@@ -349,22 +381,24 @@ export default function MCPPage() {
     return (
       <div className="flex flex-col gap-3 py-4">
         <div className="flex items-center justify-between">
-          <span className="text-muted-foreground text-sm">{t("{count} tools", { count: tools.length })}</span>
+          <span className="text-muted-foreground text-sm">{tools.length} 个工具</span>
           <Button size="sm" variant="outline" disabled={refreshing} onClick={refreshTools}>
-            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> {t("Refresh")}
+            <RefreshCwIcon className={refreshing ? "animate-spin" : ""} /> 刷新
           </Button>
         </div>
         {toolsLoading ? (
-          <p className="text-muted-foreground text-sm">{t("Loading…")}</p>
+          <p className="text-muted-foreground text-sm">加载中…</p>
         ) : tools.length === 0 ? (
-          <p className="text-muted-foreground text-sm">{t("No tools discovered yet; click refresh to fetch again.")}</p>
+          <p className="text-muted-foreground text-sm">尚未发现工具，点击刷新重新获取。</p>
         ) : (
           <div className="flex flex-col divide-y">
-            {tools.map((tool) => (
-              <div key={tool.name} className="py-2.5">
-                <code className="font-mono text-sm">{tool.name}</code>
-                {tool.description && (
-                  <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">{tool.description}</p>
+            {tools.map((t) => (
+              <div key={t.name} className="py-2.5">
+                <code className="font-mono text-sm">{t.name}</code>
+                {t.description && (
+                  <p className="text-muted-foreground mt-0.5 text-xs leading-relaxed">
+                    {t.description}
+                  </p>
                 )}
               </div>
             ))}
@@ -376,10 +410,26 @@ export default function MCPPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">MCP</h1>
-        <p className="text-muted-foreground text-sm">{t("External MCP tool servers · visibility granted per agent")}</p>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl font-semibold tracking-tight">MCP</h1>
+          <p className="text-muted-foreground text-sm">外部 MCP 工具服务器 · 按 Agent 授权可见</p>
+        </div>
+        <Button variant="outline" size="sm" className="shrink-0" onClick={() => setGuideOpen(true)}>
+          <BookOpenIcon className="size-3.5" />
+          安装说明
+        </Button>
       </div>
+
+      {/* 内置 MCP 不可用时的说明。只在"该有却没有"时出现，
+          正常的机器上不会打扰。 */}
+      {builtinStatus && !builtinStatus.python_found && !builtinStatus.hasFofaRecord ? (
+        <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-600 dark:text-amber-400">
+          内置 MCP（fofa）未注册：未找到 Python 解释器。
+          Linux / macOS 请先安装 <code className="font-mono">python3</code> 再重启本程序；
+          Windows 包自带运行时，出现这条说明包不完整。
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
@@ -388,49 +438,35 @@ export default function MCPPage() {
           className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[116px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
         >
           <PlusIcon className="size-6" />
-          <span className="text-sm">{t("Add MCP")}</span>
+          <span className="text-sm">添加 MCP</span>
         </button>
+
 
         {servers.map((s) => (
           <Card
             key={s.id}
-            onClick={(e) => {
-              if (e.target instanceof Element && e.target.closest("[data-card-click-ignore]")) return;
-              openEdit(s);
-            }}
+            onClick={() => openEdit(s)}
             className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
           >
             <CardHeader>
               <div className="flex items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
                 <CardTitle className="truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="uppercase" lang="en">
+                <Badge variant="outline" className="uppercase">
                   {s.transport}
                 </Badge>
-                {s.last_connect_ok === false ? (
-                  <Badge
-                    variant="destructive"
-                    className="max-w-55 truncate font-normal"
-                    title={s.last_connect_err ?? t("connect failed")}
+                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                  <Switch
+                    checked={s.enabled}
+                    onCheckedChange={() => toggleEnabled(s)}
+                    aria-label="启用"
+                  />
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    aria-label="删除"
+                    onClick={() => removeServer(s)}
                   >
-                    {t("down: {error}", {
-                      error: s.last_connect_err ? s.last_connect_err.slice(0, 60) : t("connect failed"),
-                    })}
-                  </Badge>
-                ) : s.last_connect_ok === true ? (
-                  <Badge variant="secondary" className="font-normal">
-                    {t("ok {time}", {
-                      time: s.last_connect_at ? new Date(s.last_connect_at).toLocaleTimeString(intlLocale) : "",
-                    })}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline" className="text-muted-foreground font-normal">
-                    {t("not connected yet")}
-                  </Badge>
-                )}
-                <div className="ml-auto flex items-center gap-2" data-card-click-ignore>
-                  <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label={t("Enable")} />
-                  <Button size="icon" variant="outline" aria-label={t("Delete")} onClick={() => removeServer(s)}>
                     <Trash2Icon className="text-destructive" />
                   </Button>
                 </div>
@@ -438,22 +474,19 @@ export default function MCPPage() {
             </CardHeader>
             <CardContent className="grid gap-3">
               <p className="text-muted-foreground text-sm">
-                {s.tools && s.tools.length > 0
-                  ? t("{count} tools", { count: s.tools.length })
-                  : t("No tools discovered yet")}
+                {s.tools && s.tools.length > 0 ? `${s.tools.length} 个工具` : "尚未发现工具"}
               </p>
-              <div className="grid gap-2" data-card-click-ignore>
-                <span className="text-muted-foreground text-xs">{t("Visibility (granted per agent)")}</span>
+              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
+                <span className="text-muted-foreground text-xs">可见性（按 Agent 授权）</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
-                    <div key={a.key} className="flex items-center gap-2 text-sm">
+                    <label key={a.key} className="flex items-center gap-2 text-sm">
                       <Checkbox
-                        aria-label={a.name}
                         checked={(visibility[s.id] ?? []).includes(a.id)}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />
                       {a.name}
-                    </div>
+                    </label>
                   ))}
                 </div>
               </div>
@@ -463,10 +496,15 @@ export default function MCPPage() {
       </div>
 
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="w-full data-[side=right]:sm:max-w-lg">
+        <SheetContent
+          side="right"
+          className="w-full data-[side=right]:sm:max-w-lg"
+        >
           <SheetHeader>
-            <SheetTitle>{editing ? editing.name : t("Add MCP server")}</SheetTitle>
-            <SheetDescription>{t("stdio (local process) or http (remote Streamable HTTP)")}</SheetDescription>
+            <SheetTitle>{editing ? editing.name : "添加 MCP 服务器"}</SheetTitle>
+            <SheetDescription>
+              stdio（本地起进程）或 http（远程 Streamable HTTP）
+            </SheetDescription>
           </SheetHeader>
 
           {editing ? (
@@ -476,16 +514,16 @@ export default function MCPPage() {
               className="flex min-h-0 flex-1 flex-col px-4"
             >
               <TabsList>
-                <TabsTrigger value="config">{t("Config")}</TabsTrigger>
+                <TabsTrigger value="config">配置</TabsTrigger>
                 <TabsTrigger value="tools">
-                  {tools.length ? t("Tools ({count})", { count: tools.length }) : t("Tools")}
+                  工具列表{tools.length ? `（${tools.length}）` : ""}
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="config" className="min-h-0 flex-1 overflow-y-auto">
                 {renderForm()}
                 <div className="flex gap-2 pt-2 pb-6">
                   <Button onClick={saveForm} disabled={saving}>
-                    {t("Save")}
+                    保存
                   </Button>
                 </div>
               </TabsContent>
@@ -498,11 +536,25 @@ export default function MCPPage() {
               {renderForm()}
               <div className="pt-2 pb-6">
                 <Button onClick={saveForm} disabled={saving}>
-                  <PlusIcon /> {t("Add")}
+                  <PlusIcon /> 添加
                 </Button>
               </div>
             </div>
           )}
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={guideOpen} onOpenChange={setGuideOpen}>
+        <SheetContent side="right" className="flex w-full flex-col gap-0 overflow-y-auto p-0 data-[side=right]:sm:max-w-xl">
+          <SheetHeader className="border-b p-4">
+            <SheetTitle>MCP 安装说明</SheetTitle>
+            <SheetDescription className="text-xs">
+              常见 MCP 的接入步骤，配好点「测试连接」验证
+            </SheetDescription>
+          </SheetHeader>
+          <div className="p-4">
+            <MCPInstallGuide savedServers={servers} onFill={fillFromGuide} />
+          </div>
         </SheetContent>
       </Sheet>
     </div>

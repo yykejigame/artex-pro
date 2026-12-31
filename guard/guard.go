@@ -40,6 +40,15 @@ type Guard struct {
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no audit ring
 	gate        targetGate             // the target gate; nil without an interceptor
+	// 封禁检测（Pro 0.4.12 ban.go）：banHandler 为 nil = 未启用
+	// Pro 0.4.12 guard additions (roe / egress / tarpit / intranet probe)
+	roe           RoEConfig
+	egress        *EgressGuard
+	tarpit        *tarpitState
+	intranetProbe func(host string) (bool, string)
+
+	ban        banState
+	banHandler BanHandler
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest

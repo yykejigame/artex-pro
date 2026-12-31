@@ -4,10 +4,12 @@ import { useEffect, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
+import { ArrowRight } from "lucide-react";
+
+import { CityScene } from "@/components/city-scene";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import { auth } from "@/lib/auth";
 
@@ -15,12 +17,11 @@ export default function SetupPage() {
   const router = useRouter();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [setupToken, setSetupToken] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [checking, setChecking] = useState(true);
-  // when the initialization state cannot be fetched, do not default to "not initialized" — that would show the setup form to an
-  // instance that already has a password, and following it would overwrite the original. Close the entrance instead.
+  // 查不到初始化状态时不能默认当成"未初始化"——那样会把初始化表单摆给一个
+  // 其实已经设过密码的实例，用户照着填就会覆盖掉原密码。此时关闭入口。
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -30,7 +31,7 @@ export default function SetupPage() {
         if (initialized) router.replace("/login");
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : t("Unable to connect to the backend service"));
+        setError(err instanceof Error ? err.message : "无法连接到后端服务");
         setUnavailable(true);
       })
       .finally(() => setChecking(false));
@@ -39,21 +40,21 @@ export default function SetupPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (password !== confirm) {
-      setError(t("The two passwords do not match"));
+      setError("两次输入的密码不一致");
       return;
     }
-    if (password.length < 12) {
-      setError(t("Password must be at least 12 characters"));
+    if (password.length < 8) {
+      setError("密码长度至少 8 位");
       return;
     }
     setLoading(true);
     setError("");
     try {
-      const { token } = await api.initPassword(password, setupToken.trim());
+      const { token } = await api.initPassword(password);
       auth.setToken(token);
       router.replace("/function/tasks");
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("Initialization failed"));
+      setError(err instanceof Error ? err.message : "初始化失败");
     } finally {
       setLoading(false);
     }
@@ -62,95 +63,76 @@ export default function SetupPage() {
   if (checking) return null;
 
   return (
-    <div className="flex h-dvh">
-      {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <picture className="contents">
-            <source srcSet="/logo.webp" type="image/webp" />
-            <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
-          </picture>
+    <div className="relative flex h-dvh w-full overflow-hidden bg-[#07090d] text-[#e7eaef]">
+      {/* ── 左：三幕场景（与登录页同一套） ─────────────────────────────── */}
+      <div className="relative hidden flex-1 overflow-hidden lg:block">
+        <CityScene />
+
+        <div className="absolute left-12 top-10 flex items-center gap-2 text-[22px] font-semibold tracking-[0.22em]">
+          ARTEX
+        </div>
+
+        <div className="absolute bottom-10 left-12 space-y-1 font-mono text-[11px] leading-relaxed text-[#8f97a6]/70">
+          <div>39°41′ N · 75°02′ E</div>
+          <div>SECTOR 04 · AUTONOMOUS PENTEST</div>
         </div>
       </div>
 
-      {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background p-8 lg:w-2/3">
-        <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
-          <div className="space-y-4 text-center">
-            <h2 className="text-2xl font-medium tracking-tight">
-              {unavailable ? t("Cannot confirm initialization state") : t("Set initial password")}
-            </h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">
-              {unavailable
-                ? t(
-                    "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again.",
-                  )
-                : t(
-                    "First time using ARTEX? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)",
-                  )}
-            </p>
-          </div>
-          {unavailable ? (
-            <div className="flex flex-col gap-4">
-              {error && <p className="text-center text-sm text-destructive">{error}</p>}
-              <Button type="button" className="w-full" onClick={() => window.location.reload()}>
-                {t("Retry")}
-              </Button>
+      {/* ── 右：设置密码面板 ────────────────────────────────────────────── */}
+      <div className="relative flex h-full w-full flex-col border-l border-[rgba(196,208,228,0.10)] bg-[rgba(7,9,13,0.64)] backdrop-blur-xl lg:w-[510px] lg:shrink-0">
+        <div className="flex flex-1 flex-col justify-center px-10 lg:px-[64px]">
+          <h1 className="text-[28px] font-semibold leading-tight text-[#e7eaef]">设置管理员密码</h1>
+          <p className="mt-3 text-[13px] leading-relaxed text-[#6f7786]">
+            首次使用，先给这台实例设一个管理员密码。用户名固定为 ARTEX。
+          </p>
+
+          <form onSubmit={handleSubmit} className="mt-9 flex w-full max-w-[380px] flex-col gap-6">
+            <div className="space-y-2.5">
+              <label htmlFor="password" className="block text-[13px] font-medium text-[#a2aab6]">
+                新密码（至少 8 位）
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoFocus
+                autoComplete="new-password"
+                placeholder="请输入密码"
+                className="h-[46px] w-full rounded-[8px] border border-[rgba(231,234,239,0.28)] bg-transparent px-4 text-[15px] text-[#e7eaef] outline-none transition-colors placeholder:text-[#5d6572] focus:border-[rgba(231,234,239,0.65)]"
+              />
             </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="setup-token">{t("Setup token")}</Label>
-                <Input
-                  id="setup-token"
-                  value={setupToken}
-                  onChange={(e) => setSetupToken(e.target.value)}
-                  placeholder={t("Printed in the server log at startup")}
-                  autoFocus
-                  autoComplete="off"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="password">{t("New password")}</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={t("At least 12 characters")}
-                  autoComplete="new-password"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="confirm">{t("Confirm password")}</Label>
-                <Input
-                  id="confirm"
-                  type="password"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  placeholder={t("Enter the password again")}
-                  autoComplete="new-password"
-                />
-              </div>
-              {error && <p className="text-sm text-destructive">{error}</p>}
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={loading || !setupToken.trim() || !password || !confirm}
-              >
-                {loading ? t("Saving...") : t("Set password and sign in")}
-              </Button>
-              <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                {t(
-                  "Traffic capture is off by default. Enable it in System settings after setup if you need provable HTTP findings — captured traffic is required for findings to prove goals.",
-                )}
-              </p>
-            </form>
-          )}
+
+            <div className="space-y-2.5">
+              <label htmlFor="confirm" className="block text-[13px] font-medium text-[#a2aab6]">
+                确认密码
+              </label>
+              <input
+                id="confirm"
+                type="password"
+                value={confirm}
+                onChange={(e) => setConfirm(e.target.value)}
+                autoComplete="new-password"
+                placeholder="再输入一次"
+                className="h-[46px] w-full rounded-[8px] border border-[rgba(231,234,239,0.28)] bg-transparent px-4 text-[15px] text-[#e7eaef] outline-none transition-colors placeholder:text-[#5d6572] focus:border-[rgba(231,234,239,0.65)]"
+              />
+            </div>
+
+            {error && <p className="text-[13px] text-[#ff6b6b]">{error}</p>}
+
+            <button
+              type="submit"
+              disabled={loading || !password || !confirm}
+              className="flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#e7eaef] text-[14px] font-semibold text-[#0b0c0f] transition-all hover:bg-white disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {loading ? "设置中…" : "进入工作台"}
+              <ArrowRight className="size-4" />
+            </button>
+          </form>
+        </div>
+
+        <div className="flex flex-col items-center gap-1.5 px-10 pb-8 text-[11px] text-[#6f7786] lg:px-[64px]">
+          <div>© 2026 ARTEX · Autonomous Pentest Console</div>
         </div>
       </div>
     </div>

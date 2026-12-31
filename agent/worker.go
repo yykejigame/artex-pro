@@ -601,7 +601,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	defer cleanup()
 	// arsenal opening probe (local): top past hits for this intent, injected once
 	// at run start; empty on first-ever classes so no noise.
-	arsenalBlock := kbProbeBlock(ctx, kbProbeQuery(nodeSummary(intent)))
+	arsenalBlock := KBPreflightBlock(kbProbeQuery(nodeSummary(intent)))
 
 	// The intent is the worker's [sole duty, an invariant across the whole run] → it
 	// goes into the system prompt together with the launch instruction and the raw

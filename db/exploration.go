@@ -2463,3 +2463,23 @@ func (s *ExplorationStore) UpdateNodePayload(id int64, raw json.RawMessage) erro
 	_, err := s.db.Exec(`UPDATE exploration_nodes SET payload=$1, content_version=content_version+1 WHERE id=$2 AND exploration_id=$3`, string(raw), id, s.expID)
 	return err
 }
+
+
+func (s *ExplorationStore) CountActiveIntents() (active, failed int, err error) {
+	err = s.db.QueryRow(`
+SELECT COUNT(*),
+       COUNT(*) FILTER (WHERE state='blocked')
+FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent'
+  AND state IN ('open','running','blocked','paused')`, s.expID).Scan(&active, &failed)
+	return
+}
+
+func (s *ExplorationStore) CountIntentsAndFailed() (total, failed int, err error) {
+	err = s.db.QueryRow(`
+SELECT COUNT(*),
+       COUNT(*) FILTER (WHERE state='blocked')
+FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent'`, s.expID).Scan(&total, &failed)
+	return
+}

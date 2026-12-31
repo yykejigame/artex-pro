@@ -64,10 +64,17 @@ type PreferencePersistenceConfig = {
 
 /**
  * Default preference values on first load.
+ *
+ * 默认走 neon + dark：登录页左侧是固定深底霓虹，登录后如果切回白底会非常割裂。
+ * neon 的暗色底（oklch 0.145 0.012 265 ≈ #181715）与登录页的 #181715 同族，
+ * 主色青、次强调紫，也正好接上登录页的雨与雷达配色。
+ *
+ * 其余可选：brutalist（纯黑白红）、ops（深蓝灰+青）、soft-pop（紫青）、tangerine（橙）。
+ * 用户在「系统 → 系统配置」里切换后会写 client-cookie，这里的默认值只在首次访问生效。
  */
 export const PREFERENCE_DEFAULTS: PreferenceValueMap = {
-  theme_mode: "light",
-  theme_preset: "default",
+  theme_mode: "dark",
+  theme_preset: "graphite",
   font: "geist",
   content_layout: "full-width",
   navbar_style: "sticky",

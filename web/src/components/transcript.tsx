@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-
 import {
   CheckIcon,
   ChevronDown,
@@ -17,20 +16,22 @@ import {
   XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
-
-import { ApprovalDetail } from "@/components/approval-records";
+import { api } from "@/lib/api";
 import { Markdown } from "@/components/markdown";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { intlLocale, t } from "@/i18n";
-import { api } from "@/lib/api";
-import { reportsBashExit127 } from "@/lib/bash-exit-status";
-import { formatBytes } from "@/lib/format";
+import { ApprovalDetail } from "@/components/approval-records";
 import type { Activity, InterceptPending } from "@/lib/types";
 
 // ---- per-agent lane color (planner + work#1/#2/#3 …) ---------------------------
-const workerColors = ["bg-sky-600", "bg-violet-600", "bg-teal-600", "bg-pink-600", "bg-orange-600"];
+const workerColors = [
+  "bg-sky-600",
+  "bg-violet-600",
+  "bg-teal-600",
+  "bg-pink-600",
+  "bg-orange-600",
+];
 function workerColor(name: string): string {
   if (name === "planner") return "bg-amber-600"; // the intent generator, distinct
   if (name === "mainagent") return "bg-primary";
@@ -89,7 +90,7 @@ function groupSteps(steps: Activity[], chat: boolean): Group[] {
   for (const s of steps) {
     if (s.kind === "usage") continue; // live token-usage marker — not a rendered step
     if (s.kind === "round") {
-      out.push({ type: "round", key: s.seq, label: s.summary || t("New round") }); // planner round boundary
+      out.push({ type: "round", key: s.seq, label: s.summary || "新一轮" }); // planner round boundary
       continue;
     }
     if (s.kind === "intercept_request") {
@@ -128,7 +129,7 @@ function groupSteps(steps: Activity[], chat: boolean): Group[] {
   return out;
 }
 
-const kindLabel = (k: string) => (k === "thinking" ? t("Thinking") : k === "result" ? t("Summary") : t("Note"));
+const kindLabel = (k: string) => (k === "thinking" ? "推理" : k === "result" ? "总结" : "说明");
 
 function ActivityTime({ ts }: { ts: string }) {
   const date = new Date(ts);
@@ -136,11 +137,11 @@ function ActivityTime({ ts }: { ts: string }) {
   return (
     <time
       dateTime={date.toISOString()}
-      title={date.toLocaleString(intlLocale)}
+      title={date.toLocaleString("zh-CN")}
       className="text-[10px] text-muted-foreground tabular-nums"
       suppressHydrationWarning
     >
-      {date.toLocaleString(intlLocale, {
+      {date.toLocaleString("zh-CN", {
         month: "2-digit",
         day: "2-digit",
         hour: "2-digit",
@@ -172,24 +173,32 @@ function toolInputText(tool: string, raw: string): string {
       return JSON.parse('"' + m[1] + '"');
     } catch {
       // truncated mid-escape — unescape the common sequences best-effort.
-      return m[1].replace(/\\(["\\/nrt])/g, (_s, c) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c));
+      return m[1].replace(/\\(["\\/nrt])/g, (_s, c) =>
+        c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c,
+      );
     }
   }
   return raw;
 }
 
 // InterceptCard renders an inline intercept_request approval card. The pending_id
-// is extracted from the summary (format: "tool X requests approval (#N)") so buttons are
+// is extracted from the summary (format: "工具 X 请求审批 (#N)") so buttons are
 // available immediately without waiting for the detail load.
-function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: number) => Promise<string> }) {
-  // extract pending_id from summary: "tool Bash requests approval (#42)"
+function InterceptCardImpl({
+  step,
+  getDetail,
+}: {
+  step: Activity;
+  getDetail: (seq: number) => Promise<string>;
+}) {
+  // extract pending_id from summary: "工具 Bash 请求审批 (#42)"
   const pendingId = React.useMemo(() => {
     const m = /\(#(\d+)\)/.exec(step.summary);
     return m ? parseInt(m[1], 10) : null;
   }, [step.summary]);
 
   const toolName = React.useMemo(() => {
-    const m = /tool\s+(\S+)\s+requests/.exec(step.summary);
+    const m = /工具\s+(\S+)\s+请求/.exec(step.summary);
     return m ? m[1] : step.summary;
   }, [step.summary]);
 
@@ -208,38 +217,25 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     getDetail(step.seq)
       .then((raw) => {
         if (!live || !raw) return;
-        try {
-          setDetail(JSON.parse(raw));
-        } catch {
-          /* ignore */
-        }
+        try { setDetail(JSON.parse(raw)); } catch { /* ignore */ }
       })
-      .catch(() => {
-        /* ignore */
-      });
-    return () => {
-      live = false;
-    };
+      .catch(() => {/* ignore */});
+    return () => { live = false; };
   }, [step.seq, getDetail]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Retry explicitly reloads the same approval after a failed request.
   React.useEffect(() => {
     if (!pendingId) return;
     let live = true;
-    api
-      .interceptGetOne(pendingId)
+    api.interceptGetOne(pendingId)
       .then((p) => {
         if (!live) return;
         setPending(p);
         setStatusError("");
         if (p.status !== "pending") setDecided(p.status as "allowed" | "denied" | "timeout");
       })
-      .catch((error) => {
-        if (live) setStatusError((error as Error).message || t("Failed to load approval details"));
-      });
-    return () => {
-      live = false;
-    };
+      .catch((error) => { if (live) setStatusError((error as Error).message || "审批详情加载失败"); });
+    return () => { live = false; };
   }, [pendingId, retry]);
 
   async function decide(decision: "allowed" | "denied") {
@@ -248,7 +244,7 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     try {
       await api.interceptDecide(pendingId, decision);
       setDecided(decision);
-      toast.success(decision === "allowed" ? t("Execution allowed") : t("Execution denied"));
+      toast.success(decision === "allowed" ? "已允许执行" : "已拒绝执行");
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -256,11 +252,11 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     }
   }
 
-  const inputStr = detail?.input ? JSON.stringify(detail.input).slice(0, 200) : null;
-
-  const row = pending
-    ? { ...pending, status: decided || pending.status, conv_title: "", conv_agent_key: "", rule_name: "" }
+  const inputStr = detail?.input
+    ? JSON.stringify(detail.input).slice(0, 200)
     : null;
+
+  const row = pending ? { ...pending, status: decided || pending.status, conv_title: "", conv_agent_key: "", rule_name: "" } : null;
 
   return (
     <div className="my-2 rounded-lg border border-amber-400/50 bg-amber-50/40 dark:bg-amber-950/15 p-3 text-xs">
@@ -269,30 +265,32 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
           <ShieldAlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-1.5 font-medium">
-              <span className="text-amber-700 dark:text-amber-400">{t("Approval request")}</span>
+              <span className="text-amber-700 dark:text-amber-400">审批请求</span>
               <code className="rounded bg-amber-100 dark:bg-amber-900/50 px-1 font-mono text-amber-800 dark:text-amber-300">
                 {toolName}
               </code>
-              {pendingId && <span className="text-muted-foreground">#{pendingId}</span>}
+              {pendingId && (
+                <span className="text-muted-foreground">#{pendingId}</span>
+              )}
             </div>
-            {inputStr && <p className="font-mono text-muted-foreground truncate">{inputStr}</p>}
+            {inputStr && (
+              <p className="font-mono text-muted-foreground truncate">{inputStr}</p>
+            )}
           </div>
         </div>
 
         {step.inherited ? (
-          <Badge variant="outline">{t("History · Read-only")}</Badge>
+          <Badge variant="outline">历史记录 · 只读</Badge>
         ) : decided ? (
-          <span
-            className={
-              "shrink-0 rounded px-2 py-0.5 text-[11px] font-medium " +
-              (decided === "allowed"
-                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400"
-                : decided === "timeout"
-                  ? "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
-                  : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400")
-            }
-          >
-            {decided === "allowed" ? t("Allowed") : decided === "timeout" ? t("Timed out") : t("Denied")}
+          <span className={
+            "shrink-0 rounded px-2 py-0.5 text-[11px] font-medium " +
+            (decided === "allowed"
+              ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400"
+              : decided === "timeout"
+                ? "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+                : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400")
+          }>
+            {decided === "allowed" ? "已允许" : decided === "timeout" ? "已超时" : "已拒绝"}
           </span>
         ) : (
           <div className="flex shrink-0 gap-1.5">
@@ -303,7 +301,7 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
               onClick={() => decide("allowed")}
             >
               <CheckIcon className="h-3 w-3" />
-              {t("Allow")}
+              允许
             </Button>
             <Button
               size="sm"
@@ -313,7 +311,7 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
               onClick={() => decide("denied")}
             >
               <XIcon className="h-3 w-3" />
-              {t("Deny")}
+              拒绝
             </Button>
           </div>
         )}
@@ -321,13 +319,9 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
       {pendingId ? (
         <Collapsible open={expanded} onOpenChange={setExpanded} className="mt-2 min-w-0">
           <CollapsibleTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={expanded ? t("Collapse approval details") : t("Expand approval details")}
-            >
+            <Button variant="ghost" size="sm" aria-label={expanded ? "收起审批详情" : "展开审批详情"}>
               {expanded ? <ChevronDown data-icon="inline-start" /> : <ChevronRight data-icon="inline-start" />}
-              {expanded ? t("Collapse approval details") : t("Expand approval details")}
+              {expanded ? "收起审批详情" : "展开审批详情"}
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
@@ -344,13 +338,9 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
             ) : statusError ? (
               <div className="flex flex-wrap items-center gap-2 p-3" role="alert">
                 <span>{statusError}</span>
-                <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>
-                  {t("Retry details")}
-                </Button>
+                <Button variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>重试详情</Button>
               </div>
-            ) : (
-              <p className="p-3 text-muted-foreground">{t("Loading approval details…")}</p>
-            )}
+            ) : <p className="p-3 text-muted-foreground">正在加载审批详情…</p>}
           </CollapsibleContent>
         </Collapsible>
       ) : null}
@@ -361,7 +351,7 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
 // ToolBlock renders ONE tool call: the command and its result bound into a single
 // row (collapsed shows the command + a status/result preview; expand shows the
 // full input AND output together). Lazy-loads both details on expand.
-function ToolBlock({
+function ToolBlockImpl({
   group,
   getDetail,
   showWorker,
@@ -374,14 +364,13 @@ function ToolBlock({
 }) {
   const [open, setOpen] = React.useState(focused);
   const targetRef = React.useRef<HTMLElement>(null);
-  const [detail, setDetail] = React.useState<{ text: string; bashExit127: boolean } | null>(null);
+  const [detail, setDetail] = React.useState<string | null>(null);
   // what we last loaded, keyed by the underlying step seqs. When the tool result
   // arrives after we expanded mid-run (command only), this key changes and the
   // effect below re-fetches — so the output shows up instead of being cached out.
   const loadedKey = React.useRef<string | null>(null);
   const { use, result } = group;
-  const rawToolName = use?.tool || result?.tool || "";
-  const toolName = rawToolName || "Tool";
+  const toolName = use?.tool || result?.tool || "工具";
   const ToolIcon = toolName === "Bash" ? Terminal : Wrench;
   const running = !result;
   const ok = !!result && !result.is_error;
@@ -393,36 +382,30 @@ function ToolBlock({
   const rawCmd =
     use && use.summary.startsWith(toolName) ? use.summary.slice(toolName.length).trimStart() : (use?.summary ?? "");
   const cmd = toolInputText(toolName, rawCmd);
-  // status only — the full result lives behind the expand ([Output]), not previewed inline
-  const statusText = running ? t("Running…") : ok ? "✓" : t("✕ Failed");
+  // status only — the full result lives behind the expand (【输出】), not previewed inline
+  const statusText = running ? "执行中…" : ok ? "✓" : "✕ 失败";
 
   // key over the seqs we'd load; changes when the result (or command) arrives.
   const detailKey = `${use?.seq ?? ""}:${result?.seq ?? ""}`;
   React.useEffect(() => {
     if (!open || loadedKey.current === detailKey) return;
     let live = true;
-    const segs: { label: string; seq: number; command: boolean }[] = [];
-    if (use) segs.push({ label: t("Command"), seq: use.seq, command: true });
-    if (result) segs.push({ label: t("Output") + (result.is_error ? " ✕" : " ✓"), seq: result.seq, command: false });
+    const segs: { label: string; seq: number }[] = [];
+    if (use) segs.push({ label: "命令", seq: use.seq });
+    if (result) segs.push({ label: "输出" + (result.is_error ? " ✕" : " ✓"), seq: result.seq });
     void Promise.all(
       segs.map((x) =>
         getDetail(x.seq)
-          .then((d) => d || t("(empty)"))
-          .catch(() => t("(failed to load)")),
+          .then((d) => d || "（空）")
+          .catch(() => "（加载失败）"),
       ),
     ).then((parts) => {
       if (!live) return;
-      const resultText = result ? parts[parts.length - 1] : undefined;
-      setDetail({
-        text: segs
-          .map((x, i) => `[${x.label}]\n${x.command ? toolInputText(toolName, parts[i]) : parts[i]}`)
+      setDetail(
+        segs
+          .map((x, i) => `【${x.label}】\n${x.label === "命令" ? toolInputText(toolName, parts[i]) : parts[i]}`)
           .join("\n\n"),
-        bashExit127:
-          toolName === "Bash" &&
-          result?.is_error === true &&
-          resultText !== undefined &&
-          reportsBashExit127(resultText),
-      });
+      );
       loadedKey.current = detailKey;
     });
     return () => {
@@ -474,27 +457,22 @@ function ToolBlock({
   return (
     <section
       ref={targetRef}
-      aria-label={focused ? t("Focused tool call #{seq}", { seq: use?.seq ?? "" }) : undefined}
+      aria-label={focused ? `定位的工具调用 #${use?.seq}` : undefined}
       className={focused ? "rounded-lg border-2 border-primary bg-primary/5 p-3 text-xs" : "text-xs"}
     >
       <button type="button" onClick={toggle} className="flex w-full items-start gap-2 py-1 text-left hover:bg-muted/40">
         <span className="mt-0.5 text-muted-foreground">
           {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </span>
-        <ToolIcon className={"mt-0.5 size-3.5 shrink-0 " + (running ? "text-sky-600 dark:text-sky-400" : statusTone)} />
+        <ToolIcon className={"mt-0.5 size-3.5 shrink-0 " + (running ? "text-foreground/75 dark:text-foreground/75" : statusTone)} />
         {showWorker && <span className={chip(group.worker)}>{group.worker}</span>}
-        <span className="shrink-0 font-medium text-sky-600 dark:text-sky-400">{rawToolName || t("Tool")}</span>
+        <span className="shrink-0 font-medium text-foreground/75 dark:text-foreground/75">{toolName}</span>
         {cmd && <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{cmd}</span>}
         <span className={"ml-auto shrink-0 font-medium " + statusTone}>{statusText}</span>
       </button>
-      {open && detail?.bashExit127 && (
-        <p className="ml-7 mb-1 text-muted-foreground" role="status">
-          {t("Bash reported exit code 127. Check whether the command or its interpreter is available in this runtime.")}
-        </p>
-      )}
       {open && (
         <pre className="ml-7 mb-1 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
-          {detail?.text ?? t("Loading…")}
+          {detail ?? "加载中…"}
         </pre>
       )}
     </section>
@@ -503,7 +481,7 @@ function ToolBlock({
 
 // MessageBlock renders a coalesced agent message (merged streaming text/thinking/
 // result fragments into one block) so the conversation reads as messages, not rows.
-function MessageBlock({
+function MessageBlockImpl({
   group,
   getDetail,
   showWorker,
@@ -536,7 +514,7 @@ function MessageBlock({
       ),
     ).then((parts) => {
       if (!live) return;
-      setDetail(group.steps.map((s, i) => `[${kindLabel(s.kind)}]\n${parts[i]}`).join("\n\n"));
+      setDetail(group.steps.map((s, i) => `【${kindLabel(s.kind)}】\n${parts[i]}`).join("\n\n"));
       loadedKey.current = detailKey;
     });
     return () => {
@@ -558,35 +536,41 @@ function MessageBlock({
         {showWorker && <span className={chip(group.worker)}>{group.worker}</span>}
         <span className={"min-w-0 flex-1 truncate " + tone}>
           {body}
-          {hasThinking && <span className="ml-1 text-[10px] text-muted-foreground">· {t("includes thinking")}</span>}
+          {hasThinking && <span className="ml-1 text-[10px] text-muted-foreground">· 含推理</span>}
         </span>
       </button>
       {open && (
         <pre className="ml-7 mb-1 max-h-72 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/50 p-2 font-mono text-[11px] leading-relaxed">
-          {detail ?? t("Loading…")}
+          {detail ?? "加载中…"}
         </pre>
       )}
     </div>
   );
 }
 
+// UserRow renders a right-aligned chat bubble: either a human turn (the message you
+// sent the main agent) or, in a worker session, the LLM-generated intent that leads
+// it (intent=true) — same bubble, but a target icon instead of the human avatar.
+// summary is a truncated first line, so the full message is pulled from the detail
+// and shown in full (bubble is whitespace-pre-wrap, so long/multi-line text wraps).
+// fmtBytes renders a human file size for attachment chips.
+function fmtBytes(n: number): string {
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
 type MsgAttachment = { name: string; path: string; size: number };
 
 // parseUserBody splits a user turn's body into text + attachments. The backend stores
 // Detail as JSON {text, attachments} when files were uploaded, else plain text — so we
-// parse defensively and fall back to treating the whole body as text. An ask_operator
-// request that names hosts outside the task goal also carries target_derived_hosts (F12).
-function parseUserBody(body: string): { text: string; attachments: MsgAttachment[]; targetDerivedHosts?: string[] } {
+// parse defensively and fall back to treating the whole body as text.
+function parseUserBody(body: string): { text: string; attachments: MsgAttachment[] } {
   if (body.startsWith("{")) {
     try {
       const p = JSON.parse(body);
       if (p && Array.isArray(p.attachments)) {
-        const hosts = Array.isArray(p.target_derived_hosts) ? (p.target_derived_hosts as string[]) : undefined;
-        return {
-          text: typeof p.text === "string" ? p.text : "",
-          attachments: p.attachments,
-          targetDerivedHosts: hosts,
-        };
+        return { text: typeof p.text === "string" ? p.text : "", attachments: p.attachments };
       }
     } catch {
       /* plain text that merely starts with "{" */
@@ -595,20 +579,7 @@ function parseUserBody(body: string): { text: string; attachments: MsgAttachment
   return { text: body, attachments: [] };
 }
 
-// UserRow renders a right-aligned chat bubble: either a human turn (the message you
-// sent the main agent) or, in a worker session, the LLM-generated intent that leads
-// it (intent=true) — same bubble, but a target icon instead of the human avatar.
-// summary is a truncated first line, so the full message is pulled from the detail
-// and shown in full (bubble is whitespace-pre-wrap, so long/multi-line text wraps).
-function UserRow({
-  step,
-  intent,
-  getDetail,
-}: {
-  step: Activity;
-  intent?: boolean;
-  getDetail: (seq: number) => Promise<string>;
-}) {
+function UserRowImpl({ step, intent, getDetail }: { step: Activity; intent?: boolean; getDetail: (seq: number) => Promise<string> }) {
   const Icon = intent ? CrosshairIcon : UserIcon;
   const [ref, inView] = useInView();
   // Optimistic echoes carry their detail inline; persisted rows lazy-load it on scroll.
@@ -629,18 +600,10 @@ function UserRow({
       live = false;
     };
   }, [inView, step.seq, getDetail, step.summary, inline]);
-  const { text, attachments, targetDerivedHosts } = parseUserBody(full ?? step.summary);
+  const { text, attachments } = parseUserBody(full ?? step.summary);
   return (
     <div ref={ref} className="mt-3 mb-2 flex min-w-0 justify-end gap-2">
       <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-1.5">
-        {targetDerivedHosts && targetDerivedHosts.length > 0 && (
-          <span
-            className="rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-0.5 text-amber-700 text-xs [overflow-wrap:anywhere] dark:text-amber-400"
-            title={t("This request names hosts that are not in the task goal; they may come from target content.")}
-          >
-            {t("Contains target-derived text: {hosts}", { hosts: targetDerivedHosts.join(", ") })}
-          </span>
-        )}
         {attachments.length > 0 && (
           <div className="flex min-w-0 max-w-full flex-wrap justify-end gap-1.5">
             {attachments.map((a) => (
@@ -651,13 +614,17 @@ function UserRow({
               >
                 <PaperclipIcon className="size-3 shrink-0 text-primary" />
                 <span className="max-w-[180px] truncate font-medium">{a.name}</span>
-                <span className="shrink-0 text-muted-foreground">{formatBytes(a.size)}</span>
+                <span className="shrink-0 text-muted-foreground">{fmtBytes(a.size)}</span>
               </div>
             ))}
           </div>
         )}
         {text && (
-          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-lg rounded-tr-sm bg-primary px-3 py-1.5 text-sm text-primary-foreground [overflow-wrap:anywhere]">
+          // 用户消息不用满色 primary 铺底：黑红主题下 primary 是饱和度很高的猩红，
+          // 一整块铺开在一个屏幕里非常刺眼（而且长消息会变成一大片红）。
+          // 改成淡色块 + 细描边 + 正常文字色：仍然能一眼看出"这是我发的"，
+          // 但不再抢走正文的注意力。
+          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-lg rounded-tr-sm border border-primary/40 bg-primary/[0.16] px-3 py-1.5 text-sm text-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.02)] [overflow-wrap:anywhere]">
             {text}
           </div>
         )}
@@ -673,7 +640,7 @@ function UserRow({
 // AnswerBlock renders the agent's FINAL answer (kind="result") in full — never
 // collapsed. The summary is a truncated first line, so the full text is pulled
 // from the detail and shown inline.
-function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: number) => Promise<string> }) {
+function AnswerBlockImpl({ step, getDetail }: { step: Activity; getDetail: (seq: number) => Promise<string> }) {
   const [ref, inView] = useInView();
   const [full, setFull] = React.useState<string | null>(null);
   React.useEffect(() => {
@@ -785,10 +752,7 @@ export function Transcript({
   const transcriptRef = React.useRef<HTMLDivElement>(null);
   const [focusPadding, setFocusPadding] = React.useState(0);
   React.useLayoutEffect(() => {
-    if (focusedSeq == null) {
-      setFocusPadding(0);
-      return;
-    }
+    if (focusedSeq == null) { setFocusPadding(0); return; }
     const viewport = transcriptRef.current?.closest('[data-slot="scroll-area-viewport"]');
     if (!viewport) return;
     const measure = () => setFocusPadding(viewport.clientHeight / 2);
@@ -798,11 +762,7 @@ export function Transcript({
     return () => observer.disconnect();
   }, [focusedSeq]);
   return (
-    <div
-      ref={transcriptRef}
-      className="flex flex-col gap-1"
-      style={focusPadding ? { paddingBlock: focusPadding } : undefined}
-    >
+    <div ref={transcriptRef} className="flex flex-col gap-1" style={focusPadding ? { paddingBlock: focusPadding } : undefined}>
       <ExecView activity={activity} taskId={taskId} chat={chat} fetchDetail={fetchDetail} focusedSeq={focusedSeq} />
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">
@@ -811,9 +771,50 @@ export function Transcript({
             <span className="size-1.5 animate-bounce rounded-full bg-blue-500 [animation-delay:-0.15s]" />
             <span className="size-1.5 animate-bounce rounded-full bg-blue-500" />
           </span>
-          {t("Live streaming…")}
+          实时流式中…
         </div>
       )}
     </div>
   );
 }
+
+// ── memo 化导出 ──────────────────────────────────────────────────────────────
+// 比较策略：groupSteps 每次重建 Group 对象，浅比较永远为 false，所以按「同一把 key +
+// 步骤数 + 末元素引用」判断。activity 由 SSE 追加产生（旧元素引用稳定），因此流式时
+// 只有真正在变化的最后一块会重渲染，历史块集体跳过。
+// Group 是联合类型：tool 块用 use/result，message/answer 块用 steps。
+// 统一用宽松访问比较「这一块的内容引用有没有变」。
+function groupUnchanged(a: { group: unknown }, b: { group: unknown }) {
+  const ga = a.group as Record<string, unknown>;
+  const gb = b.group as Record<string, unknown>;
+  if (ga.key !== gb.key) return false;
+
+  // tool 块：工具有调用（use）和结果（result）两段，流式时依次出现
+  if ("use" in ga || "result" in ga) {
+    return ga.use === gb.use && ga.result === gb.result;
+  }
+  // message / answer 块：比步骤序列
+  const sa = (ga.steps as unknown[] | undefined) ?? [];
+  const sb = (gb.steps as unknown[] | undefined) ?? [];
+  if (sa.length !== sb.length) return false;
+  if (sa.length === 0) return true;
+  return sa[sa.length - 1] === sb[sb.length - 1];
+}
+function stepUnchanged(a: { step: unknown }, b: { step: unknown }) {
+  return a.step === b.step;
+}
+
+export const ToolBlock = React.memo(
+  ToolBlockImpl,
+  (a, b) => groupUnchanged(a, b) && a.showWorker === b.showWorker && a.focused === b.focused,
+);
+export const MessageBlock = React.memo(
+  MessageBlockImpl,
+  (a, b) => groupUnchanged(a, b) && a.showWorker === b.showWorker,
+);
+export const UserRow = React.memo(
+  UserRowImpl,
+  (a, b) => stepUnchanged(a, b) && a.intent === b.intent,
+);
+export const AnswerBlock = React.memo(AnswerBlockImpl, stepUnchanged);
+export const InterceptCard = React.memo(InterceptCardImpl, stepUnchanged);

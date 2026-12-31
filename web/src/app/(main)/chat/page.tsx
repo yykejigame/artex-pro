@@ -2,30 +2,15 @@
 
 import * as React from "react";
 
-import {
-  ArrowUpIcon,
-  Bot,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ListChecksIcon,
-  Loader2Icon,
-  MoreHorizontalIcon,
-  PaperclipIcon,
-  PencilIcon,
-  PinIcon,
-  PinOffIcon,
-  PlusIcon,
-  Square,
-  Trash2Icon,
-  XIcon,
-  ZapIcon,
-} from "lucide-react";
+import { ArrowUpIcon, Bot, ChevronDownIcon, ChevronRightIcon, ListChecksIcon, Loader2Icon, MoreHorizontalIcon, PaperclipIcon, PencilIcon, PinIcon, PinOffIcon, PlusIcon, Square, Trash2Icon, XIcon, ZapIcon, CornerUpLeftIcon } from "lucide-react";
 import { toast } from "sonner";
 
-import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
 import { MentionTextarea } from "@/components/mention-textarea";
 import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
 import { TodoPopover } from "@/components/todo-popover";
+import { ApprovalExecutionFocus, useApprovalFocus, useApprovalHistory } from "@/components/approval-execution-focus";
+import { ProgressCompass } from "@/components/progress-compass";
+import { RefusalRecover } from "@/components/refusal-recover";
 import { Transcript } from "@/components/transcript";
 import {
   AlertDialog,
@@ -52,19 +37,38 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
-import { useQueryState } from "@/hooks/use-query-state";
 import { useSideQuestions } from "@/hooks/use-side-questions";
-import { intlLocale, t } from "@/i18n";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
-import { nextSelectedIdForAgentFilter, resolveDraftAgentKey } from "@/lib/chat-agent-filter";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
-import { formatBytes, formatTokens } from "@/lib/format";
-import { getLocalStorageValue, removeLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
-import { updateQuery } from "@/lib/navigation";
+import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+// fmtBytes renders a human file size for attachment chips (mirrors transcript.tsx).
+function fmtBytes(n: number): string {
+  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
+  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+// fmtTokens renders a compact token count (1234 → 1.2k, 2_000_000 → 2M).
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`;
+  return String(n);
+}
+
+// fmtDuration renders an elapsed milliseconds span compactly (90s → 1m30s).
+function fmtDuration(ms: number): string {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m${String(s % 60).padStart(2, "0")}s`;
+  const h = Math.floor(m / 60);
+  return `${h}h${String(m % 60).padStart(2, "0")}m`;
+}
 
 // HISTORY_PAGE is how many steps one history page loads: the latest page on open,
 // then one more page each time the user scrolls to the top. Kept modest so a long
@@ -76,10 +80,6 @@ const CONVERSATION_LIST_PAGE = 100;
 // rail looks the same after a reload; unknown keys are harmless (a deleted agent
 // simply never renders a group again).
 const COLLAPSED_AGENTS_KEY = "artex.chat.collapsed-agents";
-// The conversation that was open when the user last left the chat page. The
-// sidebar links to a bare /chat, so without this, coming back from another page
-// always lands on the empty draft view. A ?c= in the URL takes precedence.
-const LAST_CONVERSATION_KEY = "artex.chat.last-conversation";
 
 function conversationIsPinned(conversation: Conversation): boolean {
   return conversation.pinned ?? Boolean(conversation.pinned_at);
@@ -116,19 +116,35 @@ function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Age
   return [...groups.values()];
 }
 
-// LiveBadge is the small pulsing "live" chip reused from the task's main-agent
+// LiveBadge is the small pulsing "实时" chip reused from the task's main-agent
 // console — shown while a turn is streaming.
 function LiveBadge() {
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
+    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-foreground/75">
       <span className="size-1 animate-pulse rounded-full bg-blue-500" />
-      {t("Live")}
+      实时
     </span>
   );
 }
 
 // Composer is the shared bottom input (textarea grows to a cap, Enter sends,
 // Shift+Enter newlines) — the same affordance across DraftChat and ChatView.
+// screenshotFiles extracts images pasted from the clipboard (Ctrl+V) and gives
+// them collision-free names; the chat uploader writes by name, so two pasted
+// screenshots both called "image.png" would otherwise overwrite each other.
+function screenshotFiles(e: React.ClipboardEvent<HTMLElement>): File[] {
+  const items = Array.from(e.clipboardData?.items ?? []);
+  const files = items
+    .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+    .map((it) => it.getAsFile())
+    .filter((f): f is File => !!f);
+  if (files.length === 0) return [];
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  return files.map(
+    (f, i) => new File([f], `screenshot-${stamp}${files.length > 1 ? `-${i + 1}` : ""}.png`, { type: f.type || "image/png" }),
+  );
+}
+
 function Composer({
   value,
   onChange,
@@ -144,6 +160,7 @@ function Composer({
   onRemoveAttachment,
   uploading,
   allowBtw,
+  extraActions,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -154,24 +171,34 @@ function Composer({
   running?: boolean;
   onStop?: () => void;
   stopDisabled?: boolean;
-  // Upload method 1: the paperclip button + attachment chip preview only appear when onPickFiles is provided.
+  // 方式1 文件上传:传了 onPickFiles 才显示回形针按钮 + 附件 chip 预览。
   attachments?: ChatAttachment[];
   onPickFiles?: (files: File[]) => void;
   onRemoveAttachment?: (path: string) => void;
   uploading?: boolean;
   allowBtw?: boolean;
+  /** 发送按钮左侧的额外动作（对话页放「撤回」）。 */
+  extraActions?: React.ReactNode;
 }) {
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const atts = attachments ?? [];
-  // The send key binding comes from system settings (localStorage); Enter sends by default.
+  // 发送键位由系统设置决定（localStorage），默认 Enter 发送。
   const sendMode = useChatSendMode();
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (!shouldSubmitOnKey(e, sendMode)) return;
     e.preventDefault();
     onSend();
   }
+  // Ctrl+V 粘贴截图：直接当附件上传（发送时随消息一起带给 agent）。
+  function onPaste(e: React.ClipboardEvent<HTMLDivElement>) {
+    if (!onPickFiles) return;
+    const files = screenshotFiles(e);
+    if (files.length === 0) return;
+    e.preventDefault();
+    onPickFiles(files);
+  }
   return (
-    <div className="border-t p-3">
+    <div className="border-t p-3" onPaste={onPaste}>
       {atts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {atts.map((a) => (
@@ -182,13 +209,13 @@ function Composer({
             >
               <PaperclipIcon className="size-3 shrink-0 text-primary" />
               <span className="max-w-[160px] truncate">{a.name}</span>
-              <span className="text-muted-foreground">{formatBytes(a.size)}</span>
+              <span className="text-muted-foreground">{fmtBytes(a.size)}</span>
               {onRemoveAttachment && (
                 <button
                   type="button"
                   className="ml-0.5 text-muted-foreground hover:text-foreground"
                   onClick={() => onRemoveAttachment(a.path)}
-                  title={t("Remove")}
+                  title="移除"
                 >
                   <XIcon className="size-3" />
                 </button>
@@ -207,8 +234,8 @@ function Composer({
               multiple
               className="hidden"
               onChange={(e) => {
-                // A FileList is live-bound to the input element: snapshot it into an array first, then clear value,
-                // otherwise the async onPickFiles (which may need to create a conversation first in draft mode) resumes with an empty list.
+                // FileList 与 input 元素活绑定:必须先快照成数组,再清空 value,
+                // 否则异步的 onPickFiles(比如草稿态要先建会话)恢复执行时会拿到空列表。
                 const picked = Array.from(e.target.files ?? []);
                 e.target.value = ""; // allow re-picking the same file
                 if (picked.length > 0) onPickFiles(picked);
@@ -219,7 +246,7 @@ function Composer({
               variant="ghost"
               onClick={() => fileInputRef.current?.click()}
               disabled={disabled || uploading}
-              title={t("Upload files")}
+              title="上传文件"
             >
               {uploading ? <Loader2Icon className="size-4 animate-spin" /> : <PaperclipIcon className="size-4" />}
             </Button>
@@ -235,14 +262,15 @@ function Composer({
           onKeyDown={onKeyDown}
         />
         {running && allowBtw && isBtwCommand(value) && (
-          <Button size="icon" onClick={onSend} aria-label={t("Send side question")} title={t("Send side question")}>
+          <Button size="icon" onClick={onSend} aria-label="发送旁路问题" title="发送旁路问题">
             <ArrowUpIcon />
           </Button>
         )}
+        {extraActions ? <div className="shrink-0">{extraActions}</div> : null}
         {running ? (
           // while a run is in flight the send button becomes a stop button —
           // aborts just this session (the trigger queue keeps going).
-          <Button size="icon" variant="destructive" onClick={onStop} disabled={stopDisabled} title={t("Stop this run")}>
+          <Button size="icon" variant="destructive" onClick={onStop} disabled={stopDisabled} title="停止本次运行">
             <Square className="size-3.5 fill-current" />
           </Button>
         ) : (
@@ -250,8 +278,8 @@ function Composer({
             size="icon"
             onClick={onSend}
             disabled={disabled || (!value.trim() && atts.length === 0)}
-            title={t("Send message")}
-            aria-label={t("Send message")}
+            title="发送消息"
+            aria-label="发送消息"
           >
             <ArrowUpIcon />
           </Button>
@@ -279,11 +307,7 @@ function LLMProfileRow({
   const [open, setOpen] = React.useState(false);
   const activeDefault = profiles.find((p) => p.is_default);
   const current = selected != null ? profiles.find((p) => Number(p.id) === selected) : null;
-  const label = current
-    ? current.name
-    : activeDefault
-      ? t("Default ({name})", { name: activeDefault.name })
-      : t("Default");
+  const label = current ? current.name : `默认${activeDefault ? `（${activeDefault.name}）` : ""}`;
 
   return (
     <div className="flex min-w-0 shrink-0 items-center gap-1 px-1 pt-0.5 pb-1">
@@ -298,12 +322,12 @@ function LLMProfileRow({
             disabled={disabled}
             className="flex shrink-0 items-center gap-0.5 text-primary text-xs hover:underline disabled:pointer-events-none disabled:opacity-40"
           >
-            {t("Change")}
+            更换
             <ChevronDownIcon className="size-3" />
           </button>
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 p-1">
-          <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium">{t("Select an LLM profile")}</p>
+          <p className="text-muted-foreground px-2 py-1 text-[11px] font-medium">选择 LLM 配置</p>
           {/* default option */}
           <button
             type="button"
@@ -316,9 +340,7 @@ function LLMProfileRow({
               selected == null && "bg-accent",
             )}
           >
-            <span className="text-sm">
-              {activeDefault ? t("Default ({name})", { name: activeDefault.name }) : t("Default")}
-            </span>
+            <span className="text-sm">默认{activeDefault ? `（${activeDefault.name}）` : ""}</span>
             {activeDefault && (
               <span className="text-muted-foreground text-[11px]">
                 {activeDefault.format} · {activeDefault.model}
@@ -358,28 +380,22 @@ function LLMProfileRow({
 function DraftChat({
   agents,
   profiles,
-  defaultAgentKey = null,
   onStarted,
 }: {
   agents: Agent[];
   profiles: LLMProfile[];
-  defaultAgentKey?: string | null;
   onStarted: (c: Conversation, pending?: { input?: string; attachments?: ChatAttachment[] }) => void;
 }) {
-  const [agentKey, setAgentKey] = React.useState(() => resolveDraftAgentKey("", agents, defaultAgentKey, true));
+  const [agentKey, setAgentKey] = React.useState("");
   const [llmProfileId, setLlmProfileId] = React.useState<number | null>(null);
   const [input, setInput] = React.useState("");
   const [sending, setSending] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
-  const prevDefaultAgentKey = React.useRef<string | null>(defaultAgentKey);
 
-  // Default to the active agent filter (falling back to Auto) on load and
-  // whenever the sidebar agent filter changes.
+  // default the agent to Auto once agents load.
   React.useEffect(() => {
-    const filterChanged = prevDefaultAgentKey.current !== defaultAgentKey;
-    prevDefaultAgentKey.current = defaultAgentKey;
-    setAgentKey((current) => resolveDraftAgentKey(current, agents, defaultAgentKey, filterChanged));
-  }, [agents, defaultAgentKey]);
+    if (!agentKey && agents.some((a) => a.key === "auto")) setAgentKey("auto");
+  }, [agentKey, agents]);
 
   const agent = agents.find((a) => a.key === agentKey);
 
@@ -392,7 +408,7 @@ function DraftChat({
       await api.sendConversationMessage(c.id, msg);
       onStarted(c);
     } catch (e) {
-      toast.error(t("Send failed: {error}", { error: (e as Error).message }));
+      toast.error("发送失败：" + (e as Error).message);
       setSending(false);
     }
   }
@@ -410,7 +426,7 @@ function DraftChat({
       const r = await api.chatUpload("session", `conv-${c.id}`, files);
       onStarted(c, { input, attachments: r.attachments });
     } catch (e) {
-      toast.error(t("Upload failed: {error}", { error: (e as Error).message }));
+      toast.error("上传失败：" + (e as Error).message);
       setUploading(false);
     }
   }
@@ -418,7 +434,7 @@ function DraftChat({
   const agentPicker = (
     <Select value={agentKey} onValueChange={setAgentKey}>
       <SelectTrigger className="w-full sm:w-40">
-        <SelectValue placeholder={t("Select an agent…")} />
+        <SelectValue placeholder="选择 Agent…" />
       </SelectTrigger>
       <SelectContent>
         <SelectGroup>
@@ -429,7 +445,7 @@ function DraftChat({
                 {a.name}
                 {!a.builtin && (
                   <Badge variant="outline" className="px-1 py-0 text-[9px]">
-                    {t("Custom")}
+                    自定义
                   </Badge>
                 )}
               </span>
@@ -447,9 +463,7 @@ function DraftChat({
         <div className="bg-primary/10 flex size-12 items-center justify-center rounded-full">
           <Bot className="text-primary size-6" />
         </div>
-        <div className="text-sm font-medium">
-          {t('Start a conversation with "{name}"', { name: agent?.name ?? t("Agent") })}
-        </div>
+        <div className="text-sm font-medium">开始和「{agent?.name ?? "Agent"}」对话</div>
         {agent?.description && <p className="text-muted-foreground max-w-md text-xs">{agent.description}</p>}
       </div>
 
@@ -458,7 +472,7 @@ function DraftChat({
         onChange={setInput}
         onSend={send}
         disabled={sending || uploading || !agentKey}
-        placeholder={t("Type a message, @ to reference records, Enter to send")}
+        placeholder="输入消息，@ 引用记录，Enter 发送"
         leftSlot={agentPicker}
         onPickFiles={pickFiles}
         uploading={uploading}
@@ -499,7 +513,7 @@ function ChatView({
   const [input, setInput] = React.useState(initial?.input ?? "");
   const [sending, setSending] = React.useState(false);
   const [stopping, setStopping] = React.useState(false);
-  // Upload method 1: already-uploaded attachments (stored under sessions/conv-<id>/uploads/) are sent with the next message.
+  // 方式1 文件上传:已上传的附件(落到 sessions/conv-<id>/uploads/),随下条消息一起发。
   const [attachments, setAttachments] = React.useState<ChatAttachment[]>(initial?.attachments ?? []);
   const [uploading, setUploading] = React.useState(false);
   const cursorRef = React.useRef(0); // newest loaded id — incremental-tail anchor
@@ -517,7 +531,7 @@ function ChatView({
       await api.updateConversationProfile(conv.id, id);
       onConvUpdated();
     } catch (e) {
-      toast.error(t("Failed to switch LLM: {error}", { error: (e as Error).message }));
+      toast.error("切换 LLM 失败：" + (e as Error).message);
     }
   }
 
@@ -606,23 +620,14 @@ function ChatView({
     };
   }, [running, conv.id, onTitleMaybeChanged]);
 
-  const loadFocusPage = React.useCallback(
-    (before: number) => api.conversationHistory(conv.id, before, HISTORY_PAGE),
-    [conv.id],
-  );
+  const loadFocusPage = React.useCallback((before: number) => api.conversationHistory(conv.id, before, HISTORY_PAGE), [conv.id]);
   const mergeFocusPage = React.useCallback((page: { items: Activity[]; hasMore: boolean }) => {
     setMessages((prev) => mergeActivities(page.items, prev));
     earliestRef.current = page.items[0]?.seq ?? earliestRef.current;
     hasMoreRef.current = page.hasMore;
     setHasMore(page.hasMore);
   }, []);
-  const focusHistory = useApprovalHistory(
-    approvalFocus.state?.source,
-    historyLoaded,
-    messages,
-    loadFocusPage,
-    mergeFocusPage,
-  );
+  const focusHistory = useApprovalHistory(approvalFocus.state?.source, historyLoaded, messages, loadFocusPage, mergeFocusPage);
 
   // ---- transcript auto-scroll (open → bottom; stick to bottom unless scrolled up) ----
   const contentRef = React.useRef<HTMLDivElement | null>(null);
@@ -695,7 +700,7 @@ function ChatView({
     let li = 0,
       lo = 0,
       lcr = 0;
-    let turns = 0; // agent loop turns = model call count (one kind='usage' entry each)
+    let turns = 0; // agent 循环轮次 = 模型调用次数（每次一条 kind='usage'）
     for (const a of messages) {
       if (a.kind === "result") {
         i += a.input_tokens ?? 0;
@@ -724,7 +729,7 @@ function ChatView({
       const r = await api.chatUpload("session", `conv-${conv.id}`, files);
       setAttachments((prev) => [...prev, ...r.attachments]);
     } catch (e) {
-      toast.error(t("Upload failed: {error}", { error: (e as Error).message }));
+      toast.error("上传失败：" + (e as Error).message);
     } finally {
       setUploading(false);
     }
@@ -744,11 +749,31 @@ function ChatView({
       // fetch avoids racing a separate post-send request against the poller.
       setRunning(true);
     } catch (e) {
-      toast.error(t("Send failed: {error}", { error: (e as Error).message }));
+      toast.error("发送失败：" + (e as Error).message);
       setInput(msg); // restore so the user doesn't lose their text
       setAttachments(atts); // and their attachments
     } finally {
       setSending(false);
+    }
+  }
+
+  // 撤回最后一条用户消息：后端删掉它和其后的模型回答，这里把正文与附件填回
+  // 输入框并把消息列表截断到那条之前，效果等同"这条没发过"。
+  const [rewinding, setRewinding] = React.useState(false);
+  async function handleRewind() {
+    if (!conv || running || rewinding) return;
+    setRewinding(true);
+    try {
+      const r = await api.rewindConversation(conv.id);
+      setInput(r.message ?? "");
+      setAttachments((r.attachments as ChatAttachment[] | undefined) ?? []);
+      setMessages((prev) => prev.filter((m) => m.seq < r.seq_from));
+      setRunning(false);
+      toast.success(`已撤回 1 轮（清掉 ${r.deleted} 条执行记录）`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "撤回失败");
+    } finally {
+      setRewinding(false);
     }
   }
 
@@ -761,7 +786,7 @@ function ChatView({
     try {
       await api.stopConversation(conv.id);
     } catch (e) {
-      toast.error(t("Stop failed: {error}", { error: (e as Error).message }));
+      toast.error("停止失败：" + (e as Error).message);
     } finally {
       setStopping(false);
     }
@@ -776,7 +801,7 @@ function ChatView({
         <span className="text-muted-foreground hidden shrink-0 font-mono text-xs sm:inline">{conv.agent_key}</span>
         {agent && !agent.builtin && (
           <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px]">
-            {t("Custom")}
+            自定义
           </Badge>
         )}
         {agent?.description && (
@@ -786,17 +811,13 @@ function ChatView({
         <SideQuestionButton side={side} />
         <div className="text-muted-foreground ml-auto flex min-w-0 max-w-full items-center justify-end gap-x-3 gap-y-1 text-xs max-sm:w-full max-sm:flex-wrap">
           {tokenTotal.turns > 0 && (
-            <span title={t("Agent loop turns (model calls)")} className="tabular-nums">
-              {t("{count} turns", { count: tokenTotal.turns })}
+            <span title="agent 循环轮次（模型调用次数）" className="tabular-nums">
+              {tokenTotal.turns} 轮
             </span>
           )}
           {tokenTotal.any && (
-            <span title={t("input / cache(read) / output tokens")} className="min-w-0 truncate tabular-nums">
-              {t("input {input} · cache {cache} · output {output}", {
-                input: formatTokens(tokenTotal.i),
-                cache: formatTokens(tokenTotal.cr),
-                output: formatTokens(tokenTotal.o),
-              })}
+            <span title="input / cache(read) / output tokens" className="min-w-0 truncate tabular-nums">
+              input {fmtTokens(tokenTotal.i)} · cache {fmtTokens(tokenTotal.cr)} · output {fmtTokens(tokenTotal.o)}
             </span>
           )}
         </div>
@@ -804,27 +825,33 @@ function ChatView({
 
       <ApprovalExecutionFocus focus={approvalFocus} history={focusHistory} />
 
+      {/* 进度罗盘：从 activity 流的工具名反推当前打到哪一步 */}
+      <div className="px-4 pt-2">
+        <ProgressCompass activities={messages} status={running ? "进行中" : undefined} />
+        <RefusalRecover
+          activities={messages}
+          profiles={profiles}
+          currentProfileId={currentProfileId}
+          running={running}
+          input={input}
+          onSwitchProfile={(id) => void changeProfile(id)}
+          onRewrite={setInput}
+        />
+      </div>
+
       {/* messages */}
       <ScrollArea type="auto" className="min-h-0 min-w-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
         <div className="min-w-0 max-w-full px-4 py-3" ref={contentRef}>
           {messages.length === 0 && !running ? (
             <div className="text-muted-foreground py-10 text-center text-sm">
-              {t('Start a conversation with "{name}"', { name: agent?.name ?? conv.agent_key })}
+              开始和「{agent?.name ?? conv.agent_key}」对话
             </div>
           ) : (
             <>
               {hasMore && (
-                <div className="text-muted-foreground/70 pb-2 text-center text-[11px]">
-                  {t("Scroll up to load earlier messages…")}
-                </div>
+                <div className="text-muted-foreground/70 pb-2 text-center text-[11px]">向上滚动加载更早的消息…</div>
               )}
-              <Transcript
-                activity={messages}
-                live={running}
-                chat
-                fetchDetail={fetchDetail}
-                focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined}
-              />
+              <Transcript activity={messages} live={running} chat fetchDetail={fetchDetail} focusedSeq={focusHistory.ready ? approvalFocus.state?.source?.seq : undefined} />
             </>
           )}
         </div>
@@ -836,11 +863,7 @@ function ChatView({
         onSend={send}
         disabled={running || sending}
         allowBtw
-        placeholder={
-          running
-            ? t("Agent is replying; type /btw to ask a side question…")
-            : t("Type a message, @ to reference records, Enter to send")
-        }
+        placeholder={running ? "Agent 正在回复，可输入 /btw 提问…" : "输入消息，@ 引用记录，Enter 发送"}
         running={running}
         onStop={stop}
         stopDisabled={stopping}
@@ -848,6 +871,18 @@ function ChatView({
         onPickFiles={pickFiles}
         onRemoveAttachment={(path) => setAttachments((p) => p.filter((x) => x.path !== path))}
         uploading={uploading}
+        extraActions={
+          <button
+            type="button"
+            onClick={handleRewind}
+            disabled={running || rewinding || messages.length === 0}
+            title="撤回最后一条消息：把它和模型的回答一起删掉，正文填回输入框"
+            aria-label="撤回上一条"
+            className="text-muted-foreground hover:text-foreground flex size-8 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-30"
+          >
+            <CornerUpLeftIcon className="size-4" />
+          </button>
+        }
       />
       <LLMProfileRow
         profiles={profiles}
@@ -921,7 +956,7 @@ const ConversationItem = React.memo(function ConversationItem({
         <Checkbox
           checked={selectedForDelete}
           onCheckedChange={(checked) => onSelectedForDeleteChange(conv.id, checked === true)}
-          aria-label={t('Select conversation "{title}"', { title: conv.title || t("New conversation") })}
+          aria-label={`选择对话「${conv.title || "新对话"}」`}
           className="ml-1 shrink-0"
         />
       )}
@@ -948,16 +983,16 @@ const ConversationItem = React.memo(function ConversationItem({
           type="button"
           onClick={() => onSelect(conv.id)}
           onDoubleClick={() => onStartRename(conv)}
-          title={t("Double-click to rename")}
+          title="双击重命名"
           className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
         >
           <div className="flex min-w-0 items-center gap-1.5">
-            {pinned && <PinIcon className="text-primary size-3 shrink-0" aria-label={t("Pinned")} />}
-            <div className="truncate text-sm">{conv.title || t("New conversation")}</div>
+            {pinned && <PinIcon className="text-primary size-3 shrink-0" aria-label="已置顶" />}
+            <div className="truncate text-sm">{conv.title || "新对话"}</div>
             {conv.running ? (
-              <Badge variant="secondary" className="shrink-0 gap-1" title={t("Agent is running")}>
+              <Badge variant="secondary" className="shrink-0 gap-1" title="Agent 正在运行">
                 <Spinner className="size-3" aria-hidden="true" />
-                {t("Running")}
+                运行中
               </Badge>
             ) : null}
           </div>
@@ -970,7 +1005,7 @@ const ConversationItem = React.memo(function ConversationItem({
               </>
             )}
             <span className="shrink-0">
-              {new Date(conv.created_at).toLocaleDateString(intlLocale, {
+              {new Date(conv.created_at).toLocaleDateString("zh-CN", {
                 month: "numeric",
                 day: "numeric",
                 hour: "2-digit",
@@ -987,7 +1022,7 @@ const ConversationItem = React.memo(function ConversationItem({
             variant="ghost"
             size="icon-sm"
             className="text-muted-foreground shrink-0"
-            aria-label={t('Manage conversation "{title}"', { title: conv.title || t("New conversation") })}
+            aria-label={`管理对话「${conv.title || "新对话"}」`}
           >
             <MoreHorizontalIcon />
           </Button>
@@ -996,18 +1031,18 @@ const ConversationItem = React.memo(function ConversationItem({
           <DropdownMenuGroup>
             <DropdownMenuItem onSelect={() => onStartRename(conv)}>
               <PencilIcon />
-              {t("Rename")}
+              重命名
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onTogglePinned(conv)}>
               {pinned ? <PinOffIcon /> : <PinIcon />}
-              {pinned ? t("Unpin") : t("Pin")}
+              {pinned ? "取消置顶" : "置顶"}
             </DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
             <DropdownMenuItem variant="destructive" onSelect={() => setDeleteOpen(true)}>
               <Trash2Icon />
-              {t("Delete")}
+              删除
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
@@ -1015,14 +1050,12 @@ const ConversationItem = React.memo(function ConversationItem({
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('Delete conversation "{title}"?', { title: conv.title || t("New conversation") })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>{t("This action cannot be undone.")}</AlertDialogDescription>
+            <AlertDialogTitle>删除对话「{conv.title || "新对话"}」？</AlertDialogTitle>
+            <AlertDialogDescription>此操作不可撤销。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => onDelete(conv.id)}>{t("Delete")}</AlertDialogAction>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onDelete(conv.id)}>删除</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -1048,7 +1081,7 @@ function AgentGroupHeader({
       type="button"
       onClick={() => onToggle(group.key)}
       aria-expanded={!collapsed}
-      title={collapsed ? t('Expand "{name}"', { name: group.name }) : t('Collapse "{name}"', { name: group.name })}
+      title={collapsed ? `展开「${group.name}」` : `收起「${group.name}」`}
       className={cn(
         "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
         collapsed && hasActive ? "text-foreground" : "text-muted-foreground",
@@ -1058,16 +1091,10 @@ function AgentGroupHeader({
       <Bot className="size-3 shrink-0" />
       <span className="min-w-0 flex-1 truncate">{group.name}</span>
       {collapsed && hasActive && (
-        <span
-          className="size-1.5 shrink-0 rounded-full bg-primary"
-          title={t("The current conversation is in this group")}
-        />
+        <span className="size-1.5 shrink-0 rounded-full bg-primary" title="当前对话在此分组内" />
       )}
       {group.runningCount > 0 && (
-        <Spinner
-          className="size-3 shrink-0"
-          aria-label={t("{count} conversations running", { count: group.runningCount })}
-        />
+        <Spinner className="size-3 shrink-0" aria-label={`${group.runningCount} 个对话运行中`} />
       )}
       <span className="shrink-0 tabular-nums opacity-60">{group.conversations.length}</span>
     </button>
@@ -1079,29 +1106,24 @@ export default function ChatPage() {
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [convs, setConvs] = React.useState<Conversation[]>([]);
   const [agentFilter, setAgentFilter] = React.useState<string | null>(null);
-  const [conversationID] = useQueryState("c", "");
-  const selectedId = /^[1-9]\d*$/.test(conversationID) ? Number(conversationID) : null;
-  const setSelectedId = React.useCallback((next: React.SetStateAction<number | null>) => {
-    const raw = new URLSearchParams(window.location.search).get("c");
-    const current = raw && /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
-    const id = typeof next === "function" ? next(current) : next;
-    if (id !== current) updateQuery({ c: id === null ? "" : String(id), approval: null });
-  }, []);
-  const [approvalID] = useQueryState("approval", "");
-  const sourceRequested = Boolean(approvalID);
+  const [selectedId, setSelectedId] = React.useState<number | null>(null);
+  const [sourceRequested, setSourceRequested] = React.useState(false);
   const [convsLoaded, setConvsLoaded] = React.useState(false);
-  const selectConversation = React.useCallback(
-    (id: number | null) => {
-      setSelectedId(id);
-    },
-    [setSelectedId],
-  );
+  const selectConversation = React.useCallback((id: number | null) => {
+    if (id !== selectedId) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("approval");
+      setSourceRequested(false);
+      window.history.replaceState(null, "", url);
+    }
+    setSelectedId(id);
+  }, [selectedId]);
 
   const [renamingId, setRenamingId] = React.useState<number | null>(null);
   const [renameText, setRenameText] = React.useState("");
   const [selectedConversationIds, setSelectedConversationIds] = React.useState<Set<number>>(() => new Set());
   // selectionMode gates the multi-select UI: off by default (clean list, no
-  // checkboxes); the header "Select" button turns it on, "Done" turns it off and
+  // checkboxes); the header "多选" button turns it on, "完成" turns it off and
   // clears the selection.
   const [selectionMode, setSelectionMode] = React.useState(false);
   const [bulkDeleteOpen, setBulkDeleteOpen] = React.useState(false);
@@ -1122,10 +1144,7 @@ export default function ChatPage() {
     const seq = ++conversationListSeq.current;
     try {
       const items = await api.conversations();
-      if (seq === conversationListSeq.current) {
-        setConvs(items);
-        setConvsLoaded(true);
-      }
+      if (seq === conversationListSeq.current) { setConvs(items); setConvsLoaded(true); }
     } catch {
       // Preserve the selected transcript and list on a transient poll failure.
     }
@@ -1192,16 +1211,25 @@ export default function ChatPage() {
     });
   }, []);
 
+  // Restore the open conversation from the URL (?c=<id>) on mount, so a refresh
+  // returns to the same thread instead of the empty draft view. Runs after
+  // hydration (not a lazy useState init) to avoid a server/client mismatch.
   React.useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (!params.has("c")) {
-      const saved = getLocalStorageValue(LAST_CONVERSATION_KEY);
-      updateQuery({ c: saved && /^[1-9]\d*$/.test(saved) ? saved : "" }, "replace");
-    }
+    setSourceRequested(params.has("approval"));
+    const c = params.get("c");
+    const id = c ? Number(c) : NaN;
+    if (Number.isFinite(id)) setSelectedId(id);
   }, []);
+  // Mirror the current selection into the URL (replaceState → no history spam). A
+  // selectedId with no matching conversation (e.g. a stale ?c=, or a just-created
+  // one before reloadConvs lands) simply renders the draft view — harmless — so we
+  // deliberately do NOT auto-clear it here (that raced new-conversation creation).
   React.useEffect(() => {
-    if (selectedId !== null) setLocalStorageValue(LAST_CONVERSATION_KEY, String(selectedId));
-    else removeLocalStorageValue(LAST_CONVERSATION_KEY);
+    const url = new URL(window.location.href);
+    if (selectedId != null) url.searchParams.set("c", String(selectedId));
+    else url.searchParams.delete("c");
+    window.history.replaceState(null, "", url);
   }, [selectedId]);
 
   const selected = React.useMemo(() => convs.find((c) => c.id === selectedId) ?? null, [convs, selectedId]);
@@ -1229,7 +1257,7 @@ export default function ChatPage() {
     [visibleConversations, agentByKey],
   );
   // conversation agents: custom agents + conversational built-ins (role=assistant,
-  // e.g. Auto / penetration testing). The orchestration built-ins (goals/planner/mainagent/worker)
+  // e.g. Auto / 渗透测试). The orchestration built-ins (goals/planner/mainagent/worker)
   // are task-specific and stay hidden from the chat page.
   const chatAgents = React.useMemo(() => agents.filter((a) => !a.builtin || a.role === "assistant"), [agents]);
   const agentFilterOptions = React.useMemo(() => {
@@ -1242,18 +1270,13 @@ export default function ChatPage() {
     if (agentFilter !== null) keys.add(agentFilter);
     return [...keys]
       .map((key) => ({ key, name: agentByKey.get(key)?.name || key, count: counts.get(key) ?? 0 }))
-      .sort((a, b) => a.name.localeCompare(b.name, intlLocale));
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
   }, [convs, chatAgents, agentByKey, agentFilter]);
   const conversationCountLabel =
-    agentFilter === null
-      ? t("{count} total", { count: convs.length })
-      : `${filteredConversations.length} / ${convs.length}`;
+    agentFilter === null ? `共 ${convs.length} 个` : `${filteredConversations.length} / ${convs.length} 个`;
 
   function changeAgentFilter(key: string | null) {
     setAgentFilter(key);
-    if (selectedId !== null && nextSelectedIdForAgentFilter(selectedId, convs, key) === null) {
-      selectConversation(null);
-    }
     setVisibleConversationCount(CONVERSATION_LIST_PAGE);
     setSelectedConversationIds(new Set());
     setBulkDeleteOpen(false);
@@ -1301,10 +1324,10 @@ export default function ChatPage() {
         });
         void reloadConvs();
       } catch (e) {
-        toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
+        toast.error("删除失败：" + (e as Error).message);
       }
     },
-    [reloadConvs, setSelectedId],
+    [reloadConvs],
   );
 
   async function deleteSelectedConversations() {
@@ -1318,7 +1341,7 @@ export default function ChatPage() {
         const result = await api.deleteConversations(ids.slice(offset, offset + 100));
         for (const item of result.items) {
           if (item.ok) deleted.add(item.id);
-          else failed.push({ id: item.id, error: item.error ?? t("conversation not found") });
+          else failed.push({ id: item.id, error: item.error ?? "对话不存在" });
         }
       }
       if (deleted.has(selectedId ?? -1)) selectConversation(null);
@@ -1327,18 +1350,13 @@ export default function ChatPage() {
         for (const id of deleted) next.delete(id);
         return next;
       });
-      if (deleted.size > 0) toast.success(t("Deleted {count} conversations", { count: deleted.size }));
+      if (deleted.size > 0) toast.success(`已删除 ${deleted.size} 个对话`);
       if (failed.length > 0) {
         const details = failed
           .slice(0, 3)
-          .map((item) => `#${item.id} (${item.error})`)
-          .join("; ");
-        toast.error(
-          t("Failed to delete {count} conversations: {details}", {
-            count: failed.length,
-            details: failed.length > 3 ? t("{items} etc.", { items: details }) : details,
-          }),
-        );
+          .map((item) => `#${item.id}（${item.error}）`)
+          .join("；");
+        toast.error(`${failed.length} 个对话删除失败：${details}${failed.length > 3 ? " 等" : ""}`);
       }
       setBulkDeleteOpen(false);
       // Fully successful → return to the clean list; keep selection mode on if
@@ -1346,7 +1364,7 @@ export default function ChatPage() {
       if (failed.length === 0) setSelectionMode(false);
       void reloadConvs();
     } catch (error) {
-      toast.error(t("Bulk delete failed: {error}", { error: (error as Error).message }));
+      toast.error(`批量删除失败：${(error as Error).message}`);
       void reloadConvs();
     } finally {
       setBulkDeleting(false);
@@ -1360,8 +1378,7 @@ export default function ChatPage() {
         await api.pinConversation(conversation.id, !pinned);
         void reloadConvs();
       } catch (e) {
-        const error = (e as Error).message;
-        toast.error(pinned ? t("Failed to unpin: {error}", { error }) : t("Failed to pin: {error}", { error }));
+        toast.error(`${pinned ? "取消置顶" : "置顶"}失败：${(e as Error).message}`);
       }
     },
     [reloadConvs],
@@ -1380,7 +1397,7 @@ export default function ChatPage() {
         await api.renameConversation(id, title);
         void reloadConvs();
       } catch (e) {
-        toast.error(t("Rename failed: {error}", { error: (e as Error).message }));
+        toast.error("重命名失败：" + (e as Error).message);
       }
     },
     [reloadConvs],
@@ -1397,23 +1414,23 @@ export default function ChatPage() {
         <div className="bg-card flex flex-col overflow-hidden rounded-lg border">
           <div className="flex flex-col gap-2 border-b p-2">
             <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
-              <PlusIcon /> {t("New conversation")}
+              <PlusIcon /> 新建对话
             </Button>
             <Select
               value={agentFilter === null ? "all" : `agent:${agentFilter}`}
               onValueChange={(value) => changeAgentFilter(value === "all" ? null : value.slice(6))}
               disabled={bulkDeleting}
             >
-              <SelectTrigger size="sm" className="w-full min-w-0" aria-label={t("Filter conversations by agent")}>
+              <SelectTrigger size="sm" className="w-full min-w-0" aria-label="按 Agent 筛选对话">
                 <Bot />
-                <SelectValue placeholder={t("All agents")} />
+                <SelectValue placeholder="全部 Agent" />
               </SelectTrigger>
               <SelectContent>
                 <SelectGroup>
-                  <SelectItem value="all">{t("All agents")}</SelectItem>
+                  <SelectItem value="all">全部 Agent</SelectItem>
                   {agentFilterOptions.map((agent) => (
                     <SelectItem key={agent.key} value={`agent:${agent.key}`}>
-                      {agent.name} ({agent.count})
+                      {agent.name}（{agent.count}）
                     </SelectItem>
                   ))}
                 </SelectGroup>
@@ -1425,13 +1442,11 @@ export default function ChatPage() {
                   <Checkbox
                     checked={conversationHeaderChecked}
                     onCheckedChange={(checked) => toggleAllConversations(checked === true)}
-                    aria-label={t("Select all conversations matching the current filter")}
+                    aria-label="选择当前筛选的全部对话"
                     disabled={filteredConversations.length === 0 || bulkDeleting}
                   />
                   <span className="text-muted-foreground min-w-0 flex-1 text-xs tabular-nums">
-                    {selectedConversationCount > 0
-                      ? t("{count} selected", { count: selectedConversationCount })
-                      : conversationCountLabel}
+                    {selectedConversationCount > 0 ? `已选 ${selectedConversationCount} 个` : conversationCountLabel}
                   </span>
                   {selectedConversationCount > 0 && (
                     <Button
@@ -1441,11 +1456,11 @@ export default function ChatPage() {
                       onClick={() => setBulkDeleteOpen(true)}
                     >
                       <Trash2Icon data-icon="inline-start" />
-                      {t("Delete")}
+                      删除
                     </Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={exitSelectionMode}>
-                    {t("Done")}
+                    完成
                   </Button>
                 </div>
               ) : (
@@ -1461,7 +1476,7 @@ export default function ChatPage() {
                     disabled={filteredConversations.length === 0}
                   >
                     <ListChecksIcon data-icon="inline-start" />
-                    {t("Select")}
+                    多选
                   </Button>
                 </div>
               ))}
@@ -1474,7 +1489,7 @@ export default function ChatPage() {
             <div className="flex min-w-0 flex-col gap-0.5 p-2">
               {filteredConversations.length === 0 && (
                 <p className="text-muted-foreground px-2 py-6 text-center text-xs">
-                  {agentFilter === null ? t("No conversations yet") : t("No conversations for this agent")}
+                  {agentFilter === null ? "暂无对话" : "该 Agent 暂无对话"}
                 </p>
               )}
               {pinnedConversations.map((c) => (
@@ -1540,7 +1555,7 @@ export default function ChatPage() {
                   className="mt-1 w-full"
                   onClick={() => setVisibleConversationCount((count) => count + CONVERSATION_LIST_PAGE)}
                 >
-                  {t("Load more")}
+                  加载更多
                 </Button>
               )}
             </div>
@@ -1561,13 +1576,12 @@ export default function ChatPage() {
             />
           ) : sourceRequested ? (
             <div role="status" className="p-6 text-sm text-muted-foreground">
-              {convsLoaded ? t("The conversation has been deleted") : t("Loading the conversation…")}
+              {convsLoaded ? "对话已被删除" : "正在加载对应对话…"}
             </div>
           ) : (
             <DraftChat
               agents={chatAgents}
               profiles={profiles}
-              defaultAgentKey={agentFilter}
               onStarted={(c, pending) => {
                 if (agentFilter !== null && agentFilter !== c.agent_key) changeAgentFilter(null);
                 // Insert the new conversation immediately so `selected` resolves to
@@ -1590,17 +1604,11 @@ export default function ChatPage() {
       <AlertDialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t("Delete {count} selected conversations?", { count: selectedConversationCount })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t(
-                "Conversation messages and execution records will be deleted with them. This action cannot be undone.",
-              )}
-            </AlertDialogDescription>
+            <AlertDialogTitle>删除选中的 {selectedConversationCount} 个对话？</AlertDialogTitle>
+            <AlertDialogDescription>对话消息和执行记录将一并删除，此操作不可撤销。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={bulkDeleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={bulkDeleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={bulkDeleting || selectedConversationCount === 0}
@@ -1610,7 +1618,7 @@ export default function ChatPage() {
               }}
             >
               {bulkDeleting && <Loader2Icon data-icon="inline-start" className="animate-spin" />}
-              {bulkDeleting ? t("Deleting") : t("Confirm delete")}
+              {bulkDeleting ? "删除中" : "确认删除"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -36,12 +36,17 @@ type Task struct {
 	LLMFailoverReason  string  `json:"llm_failover_reason,omitempty"`
 	// LLMRotate: per-intent chain-head rotation switch (#85); false = classic
 	// ordered failover from the active head.
-	LLMRotate     bool       `json:"llm_rotate"`
-	SourceTaskIDs []int64    `json:"source_task_ids,omitempty"`
-	CompanyIDs    []int64    `json:"company_ids,omitempty"`
-	ParentRef     string     `json:"parent_ref,omitempty"` // parent task id (recorded by orchestration spawn; empty=top level)
-	CreatedAt     time.Time  `json:"created_at"`
-	CompletedAt   *time.Time `json:"completed_at,omitempty"` // when it entered a terminal state (done/failed/timeout); nil for non-terminal
+	LLMRotate     bool  `json:"llm_rotate"`
+	ArmorOverride *bool `json:"armor_override,omitempty"`
+	// AgentArmorOverrides 任务内按 agent 覆盖破甲：{"worker":true}。
+	AgentArmorOverrides map[string]bool `json:"agent_armor_overrides,omitempty"`
+	Remark              string          `json:"remark,omitempty"`       // task remark (Pro 0.4.12 task_remark)
+	WorkerCount         int             `json:"worker_count,omitempty"` // per-task worker concurrency (0 = follow global)
+	SourceTaskIDs       []int64         `json:"source_task_ids,omitempty"`
+	CompanyIDs          []int64         `json:"company_ids,omitempty"`
+	ParentRef           string          `json:"parent_ref,omitempty"` // parent task id (recorded by orchestration spawn; empty=top level)
+	CreatedAt           time.Time       `json:"created_at"`
+	CompletedAt         *time.Time      `json:"completed_at,omitempty"` // when it entered a terminal state (done/failed/timeout); nil for non-terminal
 	// Task-level timeout (see the task-level timeout and wrap-up design doc).
 	TimeoutSeconds int        `json:"timeout_seconds"`        // 0=no time limit
 	FirstRunAt     *time.Time `json:"first_run_at,omitempty"` // when it first actually started running (not created_at); nil=not yet run
@@ -448,8 +453,10 @@ ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`)
 
 // TaskPatch updates task list metadata without changing execution state.
 type TaskPatch struct {
-	Name   *string
-	Pinned *bool
+	Name        *string
+	Pinned      *bool
+	Remark      *string
+	WorkerCount *int
 	// PlanQuietMode flips the per-task quiet-mode switch (#86); nil = leave unchanged.
 	PlanQuietMode *bool
 	// TargetGate flips the per-task target-gate opt-in; nil = leave unchanged.

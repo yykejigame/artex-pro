@@ -92,7 +92,7 @@ func (a *ArmorProvider) Stream(ctx context.Context, req llm.CompletionRequest) i
 				}
 				return
 			}
-			if !refusalDetected(stop, text) {
+			if !armorRefusalDetected(stop, text) {
 				// good answer (or a tool-use turn): hand it through
 				if attempt > 0 {
 					sinkSample(a.Label, tail(text, 200), attempt, "retry"+itoaA(attempt))
@@ -157,7 +157,7 @@ func (a *ArmorProvider) Complete(ctx context.Context, req llm.CompletionRequest)
 			return llm.Message{}, "", usage, err
 		}
 		text := messageText(msg)
-		if !refusalDetected(stop, text) {
+		if !armorRefusalDetected(stop, text) {
 			if attempt > 0 {
 				sinkSample(a.Label, tail(text, 200), attempt, "retry"+itoaA(attempt))
 			}

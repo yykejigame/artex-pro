@@ -2,21 +2,12 @@
 
 import * as React from "react";
 
-import {
-  Loader2Icon,
-  PlugZapIcon,
-  PlusIcon,
-  RefreshCwIcon,
-  RotateCcwIcon,
-  SaveIcon,
-  StarIcon,
-  Trash2Icon,
-  ZapIcon,
-} from "lucide-react";
+import { Loader2Icon, PlugZapIcon, PlusIcon, RotateCcwIcon, SaveIcon, SparklesIcon, StarIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { groupedLlmPresets, LLM_PRESETS, matchLlmPreset } from "@/lib/llm-presets";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,60 +17,39 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQueryState } from "@/hooks/use-query-state";
-import { t } from "@/i18n";
 import { api } from "@/lib/api";
-import {
-  OPENAI_COMPATIBLE_BASE_PLACEHOLDER,
-  OPENAI_COMPATIBLE_PRESET,
-  openAICompatiblePresetMissingBaseURL,
-  openAICompatiblePresetSelected,
-} from "@/lib/openai-compatible";
-import { setVisibleInterval } from "@/lib/polling";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
+import { PortalsCards } from "./_components/portals-cards";
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
 
-// Renders a translated string, turning <b>…</b> spans into bold elements, so a sentence with emphasis stays one key.
-function rich(s: string): React.ReactNode[] {
-  return s.split(/<b>(.*?)<\/b>/).map((part, i) => (i % 2 === 1 ? <b key={i}>{part}</b> : part));
-}
-
-// The thinking switch (thinking.type) and the thinking effort (reasoning_effort) are two [independent] fields,
-// each set on its own — some APIs have no thinking field and activate thinking via the effort parameter alone, hence the decoupling.
-// An empty string in storage = the field is [not sent]; Radix Select rejects an empty value, so the UI uses "none"
-// as the sentinel for not sent, converted to and from "" on load and save (NONE / fromStore / toStore).
+// 思考开关(thinking.type)与思考强度(reasoning_effort)是两个【互相独立】的字段，
+// 各自单独设置——有些接口没有 thinking 字段、只靠强度参数就能激活思考，故需解耦。
+// 存库空字符串 = 该字段【不发送】；Radix Select 不接受空 value，故 UI 用 "none"
+// 哨兵表示不发送，存取时与 "" 互转（NONE / fromStore / toStore）。
 const NONE = "none";
 const fromStore = (v?: string) => (v ? v : NONE);
 const toStore = (v: string) => (v === NONE ? "" : v);
 const THINKING_TYPES: { value: string; label: string }[] = [
-  { value: NONE, label: t("Not sent (default)") },
-  { value: "disabled", label: t("Disabled") },
-  { value: "enabled", label: t("Enabled") },
+  { value: NONE, label: "不发送（默认）" },
+  { value: "disabled", label: "关闭" },
+  { value: "enabled", label: "开启" },
 ];
-// Which request field name carries the output cap (only meaningful for the openai format). NONE ↔ "" shares the same sentinel conversion.
+// 输出上限用哪个请求字段名（仅 openai 格式有意义）。NONE ↔ "" 走同一套哨兵转换。
 const MAX_TOKENS_FIELDS: { value: string; label: string }[] = [
-  { value: NONE, label: t("max_tokens (default)") },
+  { value: NONE, label: "max_tokens（默认）" },
   { value: "max_completion_tokens", label: "max_completion_tokens" },
 ];
-// The other formats hard-code their field names, so the option is meaningless for them; the hint texts spell this out.
+// 另外两种格式各自定死了字段名，选项对它们无意义，说明文案里直接讲清楚。
 const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
-  openai: t(
-    "Which key carries the cap. max_tokens is the default and the vast majority of compatible gateways only accept it; OpenAI's official reasoning models (the o series / GPT-5) conversely only accept max_completion_tokens and fail outright with unsupported_parameter when they receive max_tokens.",
-  ),
-  anthropic: t("Only selectable for the openai format. Anthropic's field name is fixed as max_tokens."),
-  "openai-responses": t(
-    "Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens.",
-  ),
-  ollama: t("Only selectable for the openai format. Ollama's field name is fixed as max_tokens."),
+  openai:
+    "上限发哪个键。max_tokens 是默认，绝大多数兼容网关只认它；OpenAI 官方推理模型（o 系列 / GPT-5）反过来只认 max_completion_tokens，收到 max_tokens 会直接报 unsupported_parameter。",
+  anthropic: "仅 openai 格式可选。Anthropic 的字段名固定为 max_tokens。",
+  "openai-responses": "仅 openai 格式可选。Responses API 的字段名固定为 max_output_tokens。",
 };
-// LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
-// keyless local-server format (base URL defaults to http://127.0.0.1:11434/v1).
-type ProfileFormat = "anthropic" | "openai" | "openai-responses" | "ollama" | "bedrock-gateway";
-const OLLAMA_DEFAULT_BASE_URL = "http://127.0.0.1:11434/v1";
 const EFFORT_LEVELS: { value: string; label: string }[] = [
-  { value: NONE, label: t("Not sent (default)") },
+  { value: NONE, label: "不发送（默认）" },
   { value: "low", label: "low" },
   { value: "medium", label: "medium" },
   { value: "high", label: "high" },
@@ -89,42 +59,40 @@ const EFFORT_LEVELS: { value: string; label: string }[] = [
 
 function cooldownText(secs: number) {
   if (secs <= 0) return "";
-  if (secs < 60) return t("{n}s", { n: secs });
-  return t("{n}min", { n: Math.ceil(secs / 60) });
+  if (secs < 60) return `${secs}s`;
+  return `${Math.ceil(secs / 60)}min`;
 }
 
-// The "healthy or not" badge a profile shows on its card. A profile without a Key cannot send any request at all — say that before the breaker;
-// the exception is Ollama, a keyless local server that IS callable without a key. The other states come from the pool's breaker
-// records (with polling off no new records appear, so "healthy" = no known failure).
+// 一个配置在卡片上显示的「是否正常」。没填 Key 的配置根本发不出请求，比熔断更该先说；
+// 其余状态来自轮询的熔断记录（轮询关着时不会产生新记录，此时「正常」= 没有已知故障）。
 type Health = { label: string; cls: string; hint?: string };
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
-  if (!p.api_key_hint && p.format !== "ollama") {
+  if (!p.api_key_hint) {
     return {
-      label: t("No Key configured"),
+      label: "未配置 Key",
       cls: "border-muted-foreground/40 text-muted-foreground",
-      hint: t("No API Key set; cannot be called"),
+      hint: "未填 API Key，无法调用",
     };
   }
   if (m?.state === "tripped") {
     return {
-      label:
-        m.cooldown_secs > 0 ? t("Tripped · {cooldown}", { cooldown: cooldownText(m.cooldown_secs) }) : t("Tripped"),
+      label: m.cooldown_secs > 0 ? `已熔断 · ${cooldownText(m.cooldown_secs)}` : "已熔断",
       cls: "border-destructive/50 text-destructive",
       hint: m.last_error,
     };
   }
   if (m?.state === "degraded") {
     return {
-      label: t("Degraded · failed {count} times", { count: m.fails }),
+      label: `异常 · 失败 ${m.fails} 次`,
       cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
       hint: m.last_error,
     };
   }
-  return { label: t("Healthy"), cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
+  return { label: "正常", cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Pool settings drawer
+// 轮询配置抽屉
 // ─────────────────────────────────────────────────────────────────────────────
 
 function PoolSheet({
@@ -140,11 +108,11 @@ function PoolSheet({
 }) {
   const [busy, setBusy] = React.useState(false);
 
-  // The cooldown countdown is the remaining seconds computed by the backend — fetched on a timer only while the drawer is open and some profile is unhealthy, to keep it ticking.
+  // 冷却倒计时是后端算出的剩余秒数——抽屉开着且有配置不正常时才定时拉，让它走起来。
   React.useEffect(() => {
     if (!open || !pool?.enabled || !pool.chain.some((m) => m.state !== "ok")) return;
-    const stopPolling = setVisibleInterval(() => void onReload(), 10_000);
-    return stopPolling;
+    const t = setInterval(() => void onReload(), 10_000);
+    return () => clearInterval(t);
   }, [open, pool, onReload]);
 
   async function toggle(patch: { llm_pool_enabled?: boolean; llm_pool_bind_fallback?: boolean }) {
@@ -154,12 +122,12 @@ function PoolSheet({
       await api.setSettings(patch);
       await onReload();
       if (patch.llm_pool_enabled !== undefined) {
-        toast.success(patch.llm_pool_enabled ? t("LLM pool enabled") : t("LLM pool disabled"));
+        toast.success(patch.llm_pool_enabled ? "已开启 LLM 轮询" : "已关闭 LLM 轮询");
       } else {
-        toast.success(t("Fallback settings updated"));
+        toast.success("已更新兜底设置");
       }
     } catch (e) {
-      toast.error(t("Failed to apply settings: {error}", { error: (e as Error).message }));
+      toast.error(`设置失败：${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -169,15 +137,15 @@ function PoolSheet({
     try {
       await api.resetLLMPool(id);
       await onReload();
-      toast.success(id ? t("Profile recovered") : t("All profiles recovered"));
+      toast.success(id ? "已恢复该配置" : "已恢复全部配置");
     } catch (e) {
-      toast.error(t("Recovery failed: {error}", { error: (e as Error).message }));
+      toast.error(`恢复失败：${(e as Error).message}`);
     }
   }
 
   const enabled = pool?.enabled ?? false;
   const chain = pool?.chain ?? [];
-  // Members taking part in the pool (excluding those flagged "excluded from pool"), in the exact order the backend tries them.
+  // 参与轮询的成员（排除被标记「不参与轮询」的），顺序即后端实际的尝试顺序。
   const inChain = chain.filter((m) => m.active || !m.excluded);
   const tripped = chain.filter((m) => m.state === "tripped");
 
@@ -186,30 +154,25 @@ function PoolSheet({
       <SheetContent side="right" className="flex flex-col gap-0 p-0 data-[side=right]:sm:max-w-lg">
         <SheetHeader className="px-4">
           <SheetTitle className="flex items-center gap-2">
-            <ZapIcon className="size-4" /> {t("LLM Pool · Failover")}
+            <ZapIcon className="size-4" /> LLM 轮询 · 故障转移
           </SheetTitle>
           <SheetDescription>
-            {rich(
-              t(
-                "When enabled, an Agent <b>without a pinned model</b> automatically fails over to the next config when the current one is unusable (insufficient balance / dead Key / rate limiting / service error).",
-              ),
-            )}
+            开启后，<b>未指定模型</b>的 Agent 在当前配置不可用（余额不足 / Key 失效 / 限流 /
+            服务异常）时自动切到下一个配置。
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
           <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
             <div className="grid gap-0.5">
-              <Label className="text-sm">{t("Enable pool")}</Label>
-              <p className="text-muted-foreground text-xs">
-                {t("Off by default. When off, only the active profile is ever used and a failure stays a failure.")}
-              </p>
+              <Label className="text-sm">启用轮询</Label>
+              <p className="text-muted-foreground text-xs">默认关闭。关闭时始终只用激活配置，失败即失败。</p>
             </div>
             <Switch
               checked={enabled}
               disabled={busy}
               onCheckedChange={(v) => void toggle({ llm_pool_enabled: v })}
-              aria-label={t("LLM pool toggle")}
+              aria-label="LLM 轮询开关"
             />
           </div>
 
@@ -217,18 +180,17 @@ function PoolSheet({
             <>
               <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
                 <div className="grid gap-0.5">
-                  <Label className="text-sm">{t("Also fall back when a pinned config fails")}</Label>
+                  <Label className="text-sm">指定模型失败时也兜底</Label>
                   <p className="text-muted-foreground text-xs">
-                    {t(
-                      "Off by default: when an Agent or task pins a config, only that config is used and a failure stays a failure (no silent switch to another model). When enabled, a failing pinned config also falls back to the pool chain below.",
-                    )}
+                    默认关闭：Agent 或任务指定了某个配置就只用它，失败即失败（不会悄悄换成别的模型）。
+                    开启后，指定的配置失败时也会回落到下面的轮询链。
                   </p>
                 </div>
                 <Switch
                   checked={pool?.bind_fallback ?? false}
                   disabled={busy}
                   onCheckedChange={(v) => void toggle({ llm_pool_bind_fallback: v })}
-                  aria-label={t("Bound-config failure fallback toggle")}
+                  aria-label="绑定配置失败兜底开关"
                 />
               </div>
 
@@ -236,19 +198,16 @@ function PoolSheet({
 
               <div className="grid gap-2">
                 <div className="flex items-center justify-between">
-                  <Label className="text-sm">{t("Pool order")}</Label>
+                  <Label className="text-sm">轮询顺序</Label>
                   {tripped.length > 0 && (
                     <Button size="sm" variant="ghost" onClick={() => void recover()}>
-                      <RotateCcwIcon /> {t("Recover all")}
+                      <RotateCcwIcon /> 全部恢复
                     </Button>
                   )}
                 </div>
                 {inChain.length < 2 && (
                   <p className="text-muted-foreground text-xs">
-                    {t(
-                      "Only {count} usable profile(s) right now, so the pool has no effect — at least 2 usable profiles (API Key set, or Ollama) with pool participation are required.",
-                      { count: inChain.length },
-                    )}
+                    当前只有 {inChain.length} 个可用配置，轮询不会生效——至少需要 2 个已填 API Key 且参与轮询的配置。
                   </p>
                 )}
                 {chain.map((m) => {
@@ -270,28 +229,24 @@ function PoolSheet({
                         <span className="font-medium">{m.name}</span>
                         {m.active && (
                           <Badge variant="outline" className="border-amber-400/50 text-amber-500">
-                            {t("Active")}
+                            激活
                           </Badge>
                         )}
-                        {excluded && <Badge variant="outline">{t("Excluded from pool")}</Badge>}
+                        {excluded && <Badge variant="outline">不参与轮询</Badge>}
                         <div className="ml-auto flex items-center gap-2">
                           {m.state === "tripped" && m.cooldown_secs > 0 && (
-                            <span className="text-muted-foreground text-xs">
-                              {t("Cooldown {time}", { time: cooldownText(m.cooldown_secs) })}
-                            </span>
+                            <span className="text-muted-foreground text-xs">冷却 {cooldownText(m.cooldown_secs)}</span>
                           )}
                           {m.state === "degraded" && (
-                            <span className="text-muted-foreground text-xs">
-                              {t("{count} consecutive failures", { count: m.fails })}
-                            </span>
+                            <span className="text-muted-foreground text-xs">连续失败 {m.fails} 次</span>
                           )}
                           {m.state !== "ok" && (
                             <Button
                               size="icon"
                               variant="ghost"
                               className="size-7"
-                              aria-label={t("Recover now")}
-                              title={t("Recover now: clears the breaker so the next call retries this profile")}
+                              aria-label="立即恢复"
+                              title="立即恢复：清除熔断，下次调用重试该配置"
                               onClick={() => void recover(m.profile_id)}
                             >
                               <RotateCcwIcon className="size-3.5" />
@@ -301,7 +256,7 @@ function PoolSheet({
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 pl-7 text-muted-foreground text-xs">
                         <code className="truncate font-mono">{m.model}</code>
-                        {!m.active && <span>{t("Priority {priority}", { priority: m.priority })}</span>}
+                        {!m.active && <span>优先级 {m.priority}</span>}
                       </div>
                       {m.last_error && (
                         <p className="truncate pl-7 font-mono text-muted-foreground text-xs" title={m.last_error}>
@@ -313,15 +268,15 @@ function PoolSheet({
                 })}
                 {chain.length === 0 && (
                   <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm">
-                    {t("No profiles yet")}
+                    暂无配置
                   </div>
                 )}
               </div>
 
               <div className="rounded-lg border border-dashed p-3 text-muted-foreground text-xs leading-relaxed">
-                {t(
-                  "The active profile is always first; the rest follow priority from high to low (set per profile). After a failure a profile enters a cooldown (60s → 5min → 30min), is skipped while cooling down, and switches back automatically once recovered. Profiles whose context window cannot fit the current request are skipped. Agents and tasks with a pinned model do not join the pool by default.",
-                )}
+                激活配置恒为第 1 顺位，其余按优先级从高到低（在各配置里设置）。某个配置失败后进入冷却 （60s → 5min →
+                30min），冷却期内被跳过，恢复后自动切回。上下文窗口装不下当前请求的配置会被跳过。 指定了模型的 Agent
+                与任务默认不参与轮询。
               </div>
             </>
           )}
@@ -331,82 +286,72 @@ function PoolSheet({
   );
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Model profile drawer (create / edit share the same form)
-// ─────────────────────────────────────────────────────────────────────────────
-
 function ProfileSheet({
   profile,
   open,
   onOpenChange,
   onSaved,
+  presetLabel,
 }: {
-  profile: LLMProfile | null; // null = create
+  profile: LLMProfile | null; // null = 新建
   open: boolean;
   onOpenChange: (o: boolean) => void;
   onSaved: (id: string) => void;
+  /** 新建时预填哪个预设（来自内置卡片），null = 不预填 */
+  presetLabel?: string | null;
 }) {
   const isNew = !profile;
   const [name, setName] = React.useState("");
-  const [format, setFormat] = React.useState<ProfileFormat>("anthropic");
-  // The "Custom OpenAI-compatible" preset. UI-only: it selects the openai
-  // format and the expected base-URL shape, and is never stored, so it is
-  // re-derived from the saved base URL when a profile reopens.
-  const [compatPreset, setCompatPreset] = React.useState(false);
+  const [format, setFormat] = React.useState<"anthropic" | "openai" | "openai-responses">("anthropic");
   const [model, setModel] = React.useState("");
   const [baseUrl, setBaseUrl] = React.useState("");
+  // 快速预设：只填 format + baseUrl + 建议模型名，其余（名称/Key/限速）保持用户已填的值。
+  // 名称留空时顺手用预设名顶上，省得用户还要自己想一个。
+  const applyPreset = React.useCallback((presetKey: string) => {
+    const p = LLM_PRESETS.find((x) => x.label === presetKey);
+    if (!p) return;
+    setFormat(p.format);
+    setBaseUrl(p.baseUrl);
+    setModel(p.model);
+    setName((cur) => (cur.trim() === "" ? p.label : cur));
+  }, []);
+  
+  // 反查当前 format+baseUrl 命中哪个预设，只用于下拉回显。
+  const matchedPreset = React.useMemo(() => matchLlmPreset(format, baseUrl), [format, baseUrl]);
+  
   const [proxy, setProxy] = React.useState("");
   const [apiKey, setApiKey] = React.useState("");
   const [keyHint, setKeyHint] = React.useState("");
   const [rps, setRps] = React.useState("0");
   const [rpm, setRpm] = React.useState("0");
-  const [cw, setCw] = React.useState("0"); // context window (K tokens); 0 = default 200K
-  const [prices, setPrices] = React.useState({ input: "0", output: "0", cacheRead: "0", cacheWrite: "0" }); // EUR per 1M tokens; 0 = unset
+  const [cw, setCw] = React.useState("0"); // 上下文窗口(K tokens);0=默认200K
   const [thinkingType, setThinkingType] = React.useState(NONE);
   const [effort, setEffort] = React.useState(NONE);
-  const [priority, setPriority] = React.useState("0"); // pool order; higher = tried earlier
+  const [priority, setPriority] = React.useState("0"); // 轮询顺位;越大越先
   const [poolExclude, setPoolExclude] = React.useState(false);
-  const [streaming, setStreaming] = React.useState(true); // true = streaming (default); false = non-streaming
-  const [maxTokens, setMaxTokens] = React.useState("0"); // per-reply output cap; 0 = not sent
-  const [maxTokensField, setMaxTokensField] = React.useState(NONE); // which field name carries the cap; NONE = max_tokens
-  const [sessionHeaderKey, setSessionHeaderKey] = React.useState(""); // custom session header name; empty = not sent
-  const [userAgent, setUserAgent] = React.useState(""); // custom User-Agent; empty = keep the default UA
-  const [customHeaders, setCustomHeaders] = React.useState("");
-  const [clearCustomHeaders, setClearCustomHeaders] = React.useState(false);
-  const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // retry override for this profile; all 0 = follow the global
+  const [streaming, setStreaming] = React.useState(true); // true=流式(默认);false=非流式
+  const [maxTokens, setMaxTokens] = React.useState("0"); // 单次回复输出上限;0=不发送
+  const [maxTokensField, setMaxTokensField] = React.useState(NONE); // 上限用哪个字段名;NONE=max_tokens
+  const [sessionHeaderKey, setSessionHeaderKey] = React.useState(""); // 自定义会话头名;空=不发送
+  const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // 本配置的重试覆盖;全 0=跟随全局
   const [testing, setTesting] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
-  const [modelQuery, setModelQuery] = React.useState(""); // filter text for the loaded model list; reset on open/close
 
-  // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
-  // the drawer is a clean start, leaving no leftovers from the previous profile.
+  // 每次打开时从传入的 profile 灌一遍表单（新建则重置为默认值）。抽屉关掉再打开
+  // 就是一次干净的开始，不会留下上一个配置的残影。
   React.useEffect(() => {
     if (!open) return;
     setName(profile?.name ?? "");
-    setFormat(
-      profile?.format === "openai" ||
-        profile?.format === "openai-responses" ||
-        profile?.format === "ollama" ||
-        profile?.format === "bedrock-gateway"
-        ? profile.format
-        : "anthropic",
-    );
-    setCompatPreset(openAICompatiblePresetSelected(profile?.format, profile?.base_url));
+    setFormat(profile?.format === "openai" || profile?.format === "openai-responses" ? profile.format : "anthropic");
     setModel(profile?.model ?? "");
     setBaseUrl(profile?.base_url ?? "");
     setProxy(profile?.proxy ?? "");
     setRps(String(profile?.rate_per_second ?? 0));
     setRpm(String(profile?.rate_per_minute ?? 0));
     setCw(String(profile?.context_window_k ?? 0));
-    setPrices({
-      input: String(profile?.price_input_per_m ?? 0),
-      output: String(profile?.price_output_per_m ?? 0),
-      cacheRead: String(profile?.price_cache_read_per_m ?? 0),
-      cacheWrite: String(profile?.price_cache_write_per_m ?? 0),
-    });
     setThinkingType(fromStore(profile?.thinking_type));
     setEffort(fromStore(profile?.reasoning_effort));
     setPriority(String(profile?.priority ?? 0));
@@ -415,43 +360,46 @@ function ProfileSheet({
     setMaxTokens(String(profile?.max_tokens ?? 0));
     setMaxTokensField(fromStore(profile?.max_tokens_field));
     setSessionHeaderKey(profile?.session_header_key ?? "");
-    setUserAgent(profile?.user_agent ?? "");
-    setCustomHeaders("");
-    setClearCustomHeaders(false);
     setRetry(profile?.retry ?? ZERO_OVERRIDE);
     setApiKey("");
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
     setModelsOpen(false);
-    setModelQuery("");
-  }, [open, profile]);
+
+    // 内置卡片点进来（新建 + 指定了预设）→ 在重置之后再套预设。
+    //
+    // 必须放在这个 effect 里而不是单独开一个：effect 按声明顺序跑，
+    // 单开的话 preset effect 先执行、随后被上面这串 setName("") /
+    // setFormat("anthropic") / setBaseUrl("") 清空 —— 表现就是"点了卡片
+    // 打开表单，字段还是默认值"。
+    if (!profile && presetLabel) {
+      const preset = LLM_PRESETS.find((x) => x.label === presetLabel);
+      if (preset) {
+        setFormat(preset.format);
+        setBaseUrl(preset.baseUrl);
+        setModel(preset.model);
+        setName(preset.label);
+      }
+    }
+  }, [open, profile, presetLabel]);
 
   const profileId = profile ? Number(profile.id) : undefined;
-
-  // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
-  // fragment ("flash") is enough to narrow a 400-entry list.
-  const filteredModels = React.useMemo(() => {
-    const q = modelQuery.trim().toLowerCase();
-    if (!q) return models;
-    return models.filter((m) => m.toLowerCase().includes(q));
-  }, [models, modelQuery]);
 
   async function loadModels() {
     if (loadingModels) return;
     setLoadingModels(true);
     setModels([]);
-    setModelQuery("");
     try {
       const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
       if (r.ok && r.models && r.models.length > 0) {
         setModels(r.models);
         setModelsOpen(true);
-        toast.success(t("Loaded {count} models", { count: r.models.length }));
+        toast.success(`已加载 ${r.models.length} 个模型`);
       } else {
-        toast.error(t("Failed to load models: {error}", { error: r.error ?? t("no models returned") }));
+        toast.error(`加载模型失败：${r.error ?? "未获取到模型"}`);
       }
     } catch (e) {
-      toast.error(t("Error loading models: {error}", { error: (e as Error).message }));
+      toast.error(`加载模型出错：${(e as Error).message}`);
     } finally {
       setLoadingModels(false);
     }
@@ -461,8 +409,8 @@ function ProfileSheet({
     if (testing) return;
     setTesting(true);
     try {
-      // Test with the thinking parameters the profile would actually run, so a model that does not support the field fails here,
-      // not when a task is already running. Pass the profile id: with the Key input left empty, the stored Key is used.
+      // 用配置实际会跑的思考参数来测，这样不支持该字段的模型在这里就失败，
+      // 而不是等到跑任务时才炸。传 profile id：Key 输入框留空时用已存的 Key。
       const r = await api.testLLM(
         format,
         model,
@@ -474,22 +422,15 @@ function ProfileSheet({
         profileId,
         streaming,
         sessionHeaderKey.trim(),
-        userAgent.trim(),
-        customHeaders,
-        // Test with the output-cap key the profile would actually send (OpenAI reasoning models reject max_tokens).
-        format === "openai" ? toStore(maxTokensField) : "",
       );
-      // Show the reply too: only when the model demonstrably spoke is this the same as working inside a session.
+      // 回复内容一并展示：看得见模型确实说了话，才算和会话里跑通是一回事。
       if (r.ok)
-        toast.success(
-          t("Connected · {latency}ms · {model}", { latency: r.latency_ms ?? "?", model: r.model ?? model }),
-          {
-            description: r.reply ? t("Reply: {reply}", { reply: r.reply }) : undefined,
-          },
-        );
-      else toast.error(t("Connection failed: {error}", { error: r.error ?? t("unknown") }));
+        toast.success(`连接成功 · ${r.latency_ms ?? "?"}ms · ${r.model ?? model}`, {
+          description: r.reply ? `回复：${r.reply}` : undefined,
+        });
+      else toast.error(`连接失败：${r.error ?? "未知"}`);
     } catch (e) {
-      toast.error(t("Test error: {error}", { error: (e as Error).message }));
+      toast.error(`测试出错：${(e as Error).message}`);
     } finally {
       setTesting(false);
     }
@@ -497,11 +438,7 @@ function ProfileSheet({
 
   async function save() {
     if (!name.trim() || !model.trim()) {
-      toast.error(t("Please fill in a name and a model"));
-      return;
-    }
-    if (openAICompatiblePresetMissingBaseURL(compatPreset, baseUrl)) {
-      toast.error(t("A custom endpoint needs a base URL"));
+      toast.error("请填写名称与模型");
       return;
     }
     if (saving) return;
@@ -518,58 +455,27 @@ function ProfileSheet({
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
-        price_input_per_m: Math.max(0, Number(prices.input) || 0),
-        price_output_per_m: Math.max(0, Number(prices.output) || 0),
-        price_cache_read_per_m: Math.max(0, Number(prices.cacheRead) || 0),
-        price_cache_write_per_m: Math.max(0, Number(prices.cacheWrite) || 0),
         thinking_type: toStore(thinkingType),
         reasoning_effort: toStore(effort),
         priority: Number(priority) || 0,
         pool_exclude: poolExclude,
         streaming,
         max_tokens: Math.max(0, Number(maxTokens) || 0),
-        // The field-name switch only matters for openai (Chat Completions); every other format falls back to the default,
-        // and the backend re-applies the same normalization; this just keeps the UI from sending contradictory values.
+        // 字段名开关只对 openai(Chat Completions) 有意义，其它格式一律回落到默认；
+        // 后端也会再做一次同样的归一化，这里只是别让 UI 送出自相矛盾的值。
         max_tokens_field: format === "openai" ? toStore(maxTokensField) : "",
         session_header_key: sessionHeaderKey.trim(),
-        user_agent: userAgent.trim(),
-        custom_headers: format === "bedrock-gateway" ? customHeaders : "",
-        clear_custom_headers: clearCustomHeaders,
         retry,
       });
-      if (isNew)
-        toast.success(t('Created: {name} (use "Set as active" on its card to enable it)', { name: name.trim() }));
-      else
-        toast.success(
-          profile?.is_default ? t("Saved; the active profile takes effect immediately, no restart needed") : t("Saved"),
-        );
+      if (isNew) toast.success(`已新建：${name.trim()}（在卡片上「设为激活」以启用）`);
+      else toast.success(profile?.is_default ? "已保存，激活配置即时生效，无需重启" : "已保存");
       onSaved(String(id));
       onOpenChange(false);
     } catch (e) {
-      toast.error(t("Save failed: {error}", { error: (e as Error).message }));
+      toast.error(`保存失败：${(e as Error).message}`);
     } finally {
       setSaving(false);
     }
-  }
-
-  let keyPlaceholder = "sk-…";
-  let keyLabel = "API Key";
-  let basePlaceholder = "https://api.openai.com/v1";
-  if (format === "ollama") {
-    keyPlaceholder = t("optional — a local Ollama server runs keyless");
-    keyLabel = t("API Key (optional for Ollama)");
-    basePlaceholder = OLLAMA_DEFAULT_BASE_URL;
-  } else if (format === "bedrock-gateway") {
-    keyLabel = "Bearer token";
-    basePlaceholder = "https://gateway.example.com/bedrock";
-    if (keyHint) keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
-  } else if (keyHint) {
-    keyPlaceholder = t("Set ({hint}); leave empty to keep it", { hint: keyHint });
-  }
-  if (compatPreset) {
-    // Shape only — no vendor host is prefilled, and an empty field still saves
-    // as an empty base URL.
-    basePlaceholder = OPENAI_COMPATIBLE_BASE_PLACEHOLDER;
   }
 
   return (
@@ -580,125 +486,132 @@ function ProfileSheet({
       >
         <SheetHeader className="px-4">
           <SheetTitle className="flex items-center gap-2">
-            {isNew ? t("New model profile") : t("Edit: {name}", { name: profile?.name ?? "" })}
+            {isNew ? "新建模型配置" : `编辑：${profile?.name}`}
             {profile?.is_default && (
               <Badge variant="outline" className="border-amber-400/50 text-amber-500">
-                {t("Active")}
+                激活中
               </Badge>
             )}
           </SheetTitle>
           <SheetDescription>
             {isNew
-              ? t("New profiles are not activated automatically; use 'Set as active' on its card to enable it.")
-              : t("Click save after editing; saving the active profile takes effect immediately for all agents.")}
+              ? "新建后不会自动激活，请在卡片上「设为激活」以启用。"
+              : "修改后点击保存；激活配置保存后对全部 Agent 立即生效。"}
           </SheetDescription>
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+            {/* 快速预设：填掉 format + baseUrl + 建议模型名，剩下的留给用户。 */}
+            <div className="grid gap-2">
+              <Label>快速预设</Label>
+              <Select
+                value={matchedPreset?.label ?? (baseUrl.trim() ? "自定义" : "")}
+                onValueChange={applyPreset}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="选择供应商，自动填格式与 Base URL" />
+                </SelectTrigger>
+                <SelectContent className="max-h-80">
+                  {/* 当前地址匹配不到任何预设时给一个不可选项，让下拉有确定的显示值，
+                      而不是空着让人以为没配置。 */}
+                  {baseUrl.trim() && !matchedPreset && (
+                    <SelectItem value="自定义" disabled>
+                      自定义（当前地址不在预设里）
+                    </SelectItem>
+                  )}
+                  {groupedLlmPresets().map((g) => (
+                    <React.Fragment key={g.group}>
+                      <div className="text-muted-foreground px-2 py-1.5 text-xs font-medium">
+                        {g.group}
+                      </div>
+                      {g.items.map((item) => (
+                        <SelectItem key={item.label} value={item.label}>
+                          {item.label}
+                        </SelectItem>
+                      ))}
+                    </React.Fragment>
+                  ))}
+                </SelectContent>
+              </Select>
+              {matchedPreset?.hint && (
+                <p className="text-muted-foreground text-xs">{matchedPreset.hint}</p>
+              )}
+            </div>
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
-              <Label htmlFor="p-name">{t("Name")}</Label>
+              <Label htmlFor="p-name">名称</Label>
               <Input
                 id="p-name"
-                placeholder={t("e.g. OpenAI production")}
+                autoComplete="off"
+                placeholder="例如：OpenAI 生产"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
             <div className="grid gap-2">
-              <Label>{t("Format")}</Label>
-              <Select
-                value={compatPreset ? OPENAI_COMPATIBLE_PRESET : format}
-                onValueChange={(v) => {
-                  // The preset is not a wire format: it selects openai and is
-                  // remembered only for the placeholder and the hint below.
-                  const preset = v === OPENAI_COMPATIBLE_PRESET;
-                  setCompatPreset(preset);
-                  setFormat(preset ? "openai" : (v as ProfileFormat));
-                }}
-              >
+              <Label>格式</Label>
+              <Select value={format} onValueChange={(v) => setFormat(v as "anthropic" | "openai" | "openai-responses")}>
                 <SelectTrigger>
-                  <SelectValue placeholder={t("Select a format")} />
+                  <SelectValue placeholder="选择格式" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="anthropic">Anthropic</SelectItem>
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
-                  <SelectItem value={OPENAI_COMPATIBLE_PRESET}>Custom OpenAI-compatible</SelectItem>
-                  <SelectItem value="ollama">{t("Ollama (local, no key needed)")}</SelectItem>
-                  <SelectItem value="bedrock-gateway">Bedrock gateway</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-model">{t("Model")}</Label>
+            <Label htmlFor="p-model">模型</Label>
             <div className="flex gap-2">
               <Input
                 id="p-model"
-                className="font-mono"
-                placeholder={format === "ollama" ? "llama3.2" : "claude-opus-4-8"}
+                autoComplete="off"
+                className="w-1/2 font-mono"
+                placeholder="claude-opus-4-8"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
               />
-              {/* modal: this Popover's content is portaled to <body>, outside the Sheet's scroll lock,
-                  so without modal the list renders but cannot scroll. modal lets it hold the topmost scroll lock itself. */}
-              <Popover
-                open={modelsOpen}
-                onOpenChange={(o) => {
-                  setModelsOpen(o);
-                  if (!o) setModelQuery("");
-                }}
-                modal
-              >
+              {/* modal: 这个 Popover 的内容被 portal 到 <body>，在 Sheet 的滚动锁之外，
+                  不加 modal 时列表能渲染却滚不动。modal 让它自己持有最上层滚动锁。 */}
+              <Popover open={modelsOpen} onOpenChange={setModelsOpen} modal>
                 <PopoverTrigger asChild>
                   <Button
                     type="button"
                     variant="outline"
-                    size="icon"
                     className="shrink-0"
-                    disabled={loadingModels || format === "bedrock-gateway"}
+                    disabled={loadingModels}
                     onClick={loadModels}
-                    title={t("Load available models from the API")}
+                    title="从当前 Base URL + API Key 拉取可用模型列表"
                   >
-                    {loadingModels ? <Loader2Icon className="animate-spin" /> : <RefreshCwIcon />}
+                    {loadingModels ? (
+                      <>
+                        <Loader2Icon className="animate-spin" />
+                        获取中…
+                      </>
+                    ) : (
+                      "获取模型"
+                    )}
                   </Button>
                 </PopoverTrigger>
                 {models.length > 0 && (
-                  <PopoverContent className="w-80 gap-0 p-0" align="end">
-                    <div className="border-b p-1">
-                      <Input
-                        autoFocus
-                        className="h-8 border-0 shadow-none focus-visible:ring-0 dark:bg-transparent"
-                        placeholder={t("Search {count} models…", { count: models.length })}
-                        value={modelQuery}
-                        onChange={(e) => setModelQuery(e.target.value)}
-                        spellCheck={false}
-                        aria-label={t("Search models")}
-                      />
-                    </div>
-                    <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
-                      {filteredModels.length === 0 ? (
-                        <p className="px-2 py-6 text-center text-muted-foreground text-xs">
-                          {t("No model matches “{query}”", { query: modelQuery.trim() })}
-                        </p>
-                      ) : (
-                        filteredModels.map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                            onClick={() => {
-                              setModel(m);
-                              setModelsOpen(false);
-                            }}
-                          >
-                            {m}
-                          </button>
-                        ))
-                      )}
-                    </div>
+                  <PopoverContent className="max-h-72 w-72 gap-0 overflow-y-auto overscroll-contain p-1" align="start">
+                    {models.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                        onClick={() => {
+                          setModel(m);
+                          setModelsOpen(false);
+                        }}
+                      >
+                        {m}
+                      </button>
+                    ))}
                   </PopoverContent>
                 )}
               </Popover>
@@ -706,141 +619,77 @@ function ProfileSheet({
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-base-url">
-              {format === "bedrock-gateway" ? "Gateway base URL (required)" : t("Base URL (optional)")}
-            </Label>
+            <Label htmlFor="p-base-url">Base URL（可选）</Label>
             <Input
               id="p-base-url"
+              autoComplete="off"
               className="font-mono"
-              placeholder={basePlaceholder}
+              placeholder="https://api.openai.com/v1"
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
-            {compatPreset && (
-              <p className="text-muted-foreground text-xs">
-                End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
-                <code className="font-mono">/chat/completions</code> itself. A full endpoint URL is accepted and
-                trimmed. Left empty, this profile uses OpenAI&apos;s public endpoint rather than your own.
-              </p>
-            )}
           </div>
 
-          {format === "bedrock-gateway" && (
-            <div className="grid gap-2">
-              <Label htmlFor="p-custom-headers">Custom gateway headers (optional)</Label>
-              <textarea
-                id="p-custom-headers"
-                className="min-h-20 w-full rounded-md border bg-background px-3 py-2 font-mono text-sm"
-                placeholder="X-Example-Route: demo"
-                value={customHeaders}
-                onChange={(e) => {
-                  setCustomHeaders(e.target.value);
-                  setClearCustomHeaders(false);
-                }}
-                spellCheck={false}
-              />
-              <p className="text-muted-foreground text-xs">
-                One Name: Value per line. Values are encrypted and cannot be viewed after saving. Leave blank to keep
-                saved headers.
-              </p>
-              {profile?.custom_headers_set && (
-                <label className="flex items-center gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={clearCustomHeaders}
-                    onChange={(e) => {
-                      setClearCustomHeaders(e.target.checked);
-                      if (e.target.checked) setCustomHeaders("");
-                    }}
-                  />
-                  Clear saved custom headers
-                </label>
-              )}
-            </div>
-          )}
-
           <div className="grid gap-2">
-            <Label htmlFor="p-proxy">{t("Proxy (optional)")}</Label>
+            <Label htmlFor="p-proxy">代理（可选）</Label>
             <Input
               id="p-proxy"
+              autoComplete="off"
               className="font-mono"
               placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
               value={proxy}
               onChange={(e) => setProxy(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              {t(
-                "Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).",
-              )}
+              仅 LLM 出站请求走此代理，支持 http/https/socks5，可带账号密码（如
+              socks5://user:pass@host:port，密码含特殊字符需 URL 编码）；留空表示不使用代理（直连）。
             </p>
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-session-header">{t("Custom session header (optional)")}</Label>
+            <Label htmlFor="p-session-header">自定义会话头（可选）</Label>
             <Input
               id="p-session-header"
+              autoComplete="off"
               className="font-mono"
-              placeholder={t("e.g. x-session-id (empty = not sent)")}
+              placeholder="如 x-session-id（留空=不发送）"
               value={sessionHeaderKey}
               onChange={(e) => setSessionHeaderKey(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              {rich(
-                t(
-                  "Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.",
-                ),
-              )}
+              填写头名后，每次请求都会带上这个 HTTP 头，头值自动填为 <b>当前会话的 session id</b>（chat 会话如
+              conv-12、worker 如 exp3-worker-i87）。用于按 session-id 头做提示缓存 /
+              粘性路由的网关；同一会话多轮稳定、不同会话互不相同。留空则不发送。
             </p>
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-user-agent">{t("Custom User-Agent (optional)")}</Label>
-            <Input
-              id="p-user-agent"
-              className="font-mono"
-              placeholder={t("e.g. my-app/1.0 (empty = default UA)")}
-              value={userAgent}
-              onChange={(e) => setUserAgent(e.target.value)}
-            />
-            <p className="text-muted-foreground text-xs">
-              {rich(
-                t(
-                  "Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.",
-                ),
-              )}
-            </p>
-          </div>
-
-          <div className="grid gap-2">
-            <Label htmlFor="p-api-key">{keyLabel}</Label>
+            <Label htmlFor="p-api-key">API Key</Label>
             <Input
               id="p-api-key"
+              autoComplete="new-password"
               type="password"
-              placeholder={keyPlaceholder}
+              placeholder={keyHint ? `已设置（${keyHint}），留空保持不变` : "sk-…"}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              // A masked field with no autocomplete hint looks like this site's
-              // login password: password managers fill it and Save persists the
-              // wrong secret over the stored key. new-password keeps them out.
-              autoComplete="new-password"
-              spellCheck={false}
-              data-1p-ignore="true"
-              data-lpignore="true"
             />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
-              <Label htmlFor="p-rps">{t("Rate limit per second")}</Label>
+              <Label htmlFor="p-rps">每秒限速</Label>
               <Input id="p-rps" type="number" min={0} value={rps} onChange={(e) => setRps(e.target.value)} />
+                autoComplete="off"
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="p-rpm">{t("Rate limit per minute")}</Label>
+              <Label htmlFor="p-rpm">每分钟限速</Label>
               <Input id="p-rpm" type="number" min={0} value={rpm} onChange={(e) => setRpm(e.target.value)} />
+                autoComplete="off"
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="p-cw">{t("Context window (K)")}</Label>
+              <Label htmlFor="p-cw">上下文窗口(K)</Label>
               <Input
+                autoComplete="off"
                 id="p-cw"
                 type="number"
                 min={0}
@@ -852,50 +701,22 @@ function ProfileSheet({
             </div>
           </div>
           <p className="-mt-2 text-muted-foreground text-xs">
-            {t(
-              "Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 = the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.",
-            )}
-          </p>
-
-          <div className="grid gap-4 sm:grid-cols-4">
-            {(
-              [
-                ["input", t("Input price")],
-                ["output", t("Output price")],
-                ["cacheRead", t("Cache read price")],
-                ["cacheWrite", t("Cache write price")],
-              ] as const
-            ).map(([key, label]) => (
-              <div key={key} className="grid gap-2">
-                <Label htmlFor={`p-price-${key}`}>{label}</Label>
-                <Input
-                  id={`p-price-${key}`}
-                  type="number"
-                  min={0}
-                  step="any"
-                  value={prices[key]}
-                  onChange={(e) => setPrices((p) => ({ ...p, [key]: e.target.value }))}
-                />
-              </div>
-            ))}
-          </div>
-          <p className="-mt-2 text-muted-foreground text-xs">
-            {t("Optional. EUR per 1M tokens, used to compute the cost of this profile's token usage. 0 = not priced.")}
+            限速 0 = 不限，全 Agent 共享。上下文窗口单位 K（千 token），0 = 默认 200K，上限 1000（即
+            1M）；设太高会导致压缩不触发。
           </p>
 
           <div className="grid gap-3 rounded-lg border p-3">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label htmlFor="p-priority" className="text-sm">
-                  {t("Pool priority")}
+                  轮询优先级
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    "Higher numbers are picked first; the active profile is always first regardless of this value. Profiles with equal priority take turns leading, spreading quota naturally.",
-                  )}
+                  数字越大越先被选中；激活配置恒为第 1 顺位，与本值无关。相同优先级的配置会轮流打头，天然分摊额度。
                 </p>
               </div>
               <Input
+                autoComplete="off"
                 id="p-priority"
                 type="number"
                 className="w-24 shrink-0"
@@ -905,25 +726,24 @@ function ProfileSheet({
             </div>
             <div className="flex items-center justify-between gap-4 border-t pt-3">
               <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Excluded from pool")}</Label>
+                <Label className="text-sm">不参与轮询</Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    "When enabled, this profile is never used as a failover target (Agents / tasks can still pin it explicitly). Suited to expensive profiles reserved for one specific Agent that should not be burned through by other agents' failures.",
-                  )}
+                  开启后不会被当作故障转移目标（仍可被 Agent / 任务显式指定使用）。 适合「只给某个 Agent
+                  专用、不希望别人失败时烧掉」的昂贵配置。
                 </p>
               </div>
-              <Switch checked={poolExclude} onCheckedChange={setPoolExclude} aria-label={t("Excluded from pool")} />
+              <Switch checked={poolExclude} onCheckedChange={setPoolExclude} aria-label="不参与轮询" />
             </div>
             <div className="flex items-center justify-between gap-4 border-t pt-3">
               <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Streaming output")}</Label>
+                <Label className="text-sm">流式输出 · streaming</Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    "On (default) streams over SSE, with live in-flight progress and real-time token counting. Off uses true non-streaming (stream:false, returning the full response in one shot) — a way around gateways with broken SSE implementations (empty frames / dropped thinking-field frames), at the cost of losing live in-flight progress.",
-                  )}
+                  开启（默认）走流式 SSE，有运行中实时进度与实时 token 计数。 关闭则走真·非流式（stream:false，
+                  一次性返回完整响应）——可绕开部分网关糟糕的 SSE 实现（空帧 / 思考字段丢帧），
+                  代价是失去运行中的实时进度。
                 </p>
               </div>
-              <Switch checked={streaming} onCheckedChange={setStreaming} aria-label={t("Streaming output")} />
+              <Switch checked={streaming} onCheckedChange={setStreaming} aria-label="流式输出" />
             </div>
           </div>
 
@@ -931,16 +751,17 @@ function ProfileSheet({
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label htmlFor="p-max-tokens" className="text-sm">
-                  {t("Output cap · max tokens")}
+                  输出上限 · max tokens
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    'How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field is not sent, leaving it to the server default. This is not the same thing as the "context window" above: that is the model\'s total capacity, used only locally to compute the compression threshold. Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.',
-                  )}
+                  单次回复最多生成多少 token，随每次请求发出。0（默认）= 不发送该字段，由服务端默认值决定。
+                  这与上面的「上下文窗口」是两回事：那是模型总容量，只在本地用来算压缩阈值。
+                  设太小会让推理模型在思考阶段就被截断，一个字答案都出不来。
                 </p>
               </div>
               <Input
                 id="p-max-tokens"
+                autoComplete="off"
                 type="number"
                 min={0}
                 className="w-28 shrink-0"
@@ -951,7 +772,7 @@ function ProfileSheet({
             </div>
             <div className="flex items-center justify-between gap-4 border-t pt-3">
               <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Cap field name")}</Label>
+                <Label className="text-sm">上限字段名</Label>
                 <p className="text-muted-foreground text-xs">{MAX_TOKENS_FIELD_HINTS[format]}</p>
               </div>
               <Select
@@ -976,11 +797,10 @@ function ProfileSheet({
           <div className="grid gap-3 rounded-lg border p-3">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Thinking switch · thinking.type")}</Label>
+                <Label className="text-sm">思考开关 · thinking.type</Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    "Controls whether the thinking field is sent. Not sent = the field is omitted (compatible with models like MiniMax that lack support); Disabled = send disabled; Enabled = send enabled. Independent of the effort below.",
-                  )}
+                  控制是否发送 thinking 字段。不发送=不带该字段（兼容 MiniMax 等不支持 的模型）；关闭=发
+                  disabled；开启=发 enabled。与下面的强度互相独立。
                 </p>
               </div>
               <Select value={thinkingType} onValueChange={setThinkingType}>
@@ -998,11 +818,10 @@ function ProfileSheet({
             </div>
             <div className="flex items-center justify-between gap-4 border-t pt-3">
               <div className="grid gap-0.5">
-                <Label className="text-sm">{t("Thinking effort · reasoning_effort")}</Label>
+                <Label className="text-sm">思考强度 · reasoning_effort</Label>
                 <p className="text-muted-foreground text-xs">
-                  {t(
-                    "A separate effort knob (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have no thinking field and activate thinking via effort alone, so it can be set on its own without sending the thinking switch.",
-                  )}
+                  独立的强度档位（OpenAI reasoning_effort / Anthropic output_config.effort）。 有些接口没有 thinking
+                  字段、只靠强度即可激活思考，故可单独设置、不发送思考开关。
                 </p>
               </div>
               <Select value={effort} onValueChange={setEffort}>
@@ -1026,12 +845,12 @@ function ProfileSheet({
         <div className="flex gap-2 border-t px-4 py-3">
           <Button variant="outline" onClick={testConnection} disabled={testing}>
             {testing ? <Loader2Icon className="animate-spin" /> : <PlugZapIcon />}
-            {testing ? t("Testing…") : t("Test connection")}
+            {testing ? "测试中…" : "测试连接"}
           </Button>
           <Button onClick={save} disabled={saving} className="flex-1">
             {saving && <Loader2Icon className="animate-spin" />}
             {!saving && (isNew ? <PlusIcon /> : <SaveIcon />)}
-            {isNew ? t("Create") : t("Save")}
+            {isNew ? "新建" : "保存"}
           </Button>
         </div>
       </SheetContent>
@@ -1042,15 +861,16 @@ function ProfileSheet({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function LLMPage() {
-  const [tab, setTab] = useQueryState("tab", "profiles", ["profiles", "retry"]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [pool, setPool] = React.useState<LLMPoolStatus | null>(null);
   const [poolOpen, setPoolOpen] = React.useState(false);
-  // The drawer's open flag and its content are stored separately: editing stays put on close, otherwise during the closing animation the title would flash
-  // from "Edit X" to "New". editing = null means create.
+  // 抽屉的开关和内容分开存：关闭时 editing 保持不变，否则关闭动画期间标题会从
+  // 「编辑 X」闪成「新建」。editing = null 表示新建。
   const [editOpen, setEditOpen] = React.useState(false);
+  const [presetForNew, setPresetForNew] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState<LLMProfile | null>(null);
   const openEditor = React.useCallback((p: LLMProfile | null) => {
+    setPresetForNew(null);
     setEditing(p);
     setEditOpen(true);
   }, []);
@@ -1076,7 +896,7 @@ export default function LLMPage() {
     void load();
   }, [load]);
 
-  // The health badge on each card reads pool state by profile id.
+  // 卡片上的健康徽章按 profile id 取轮询状态。
   const health = React.useMemo(() => {
     const m = new Map<string, LLMPoolMember>();
     for (const c of pool?.chain ?? []) m.set(c.profile_id, c);
@@ -1086,24 +906,24 @@ export default function LLMPage() {
   async function activate(id: string, name: string) {
     try {
       await api.activateLLMProfile(id);
-      toast.success(t("Activated: {name}", { name }));
+      toast.success(`已激活：${name}`);
       await load();
     } catch (e) {
-      toast.error(t("Activation failed: {error}", { error: (e as Error).message }));
+      toast.error(`激活失败：${(e as Error).message}`);
     }
   }
 
   async function remove(p: LLMProfile) {
     if (p.is_default) {
-      toast.error(t("Cannot delete the active profile"));
+      toast.error("无法删除当前激活的配置");
       return;
     }
     try {
       await api.deleteLLMProfile(p.id);
-      toast.success(t("Deleted: {name}", { name: p.name }));
+      toast.success(`已删除：${p.name}`);
       await load();
     } catch (e) {
-      toast.error(t("Delete failed: {error}", { error: (e as Error).message }));
+      toast.error(`删除失败：${(e as Error).message}`);
     }
   }
 
@@ -1113,40 +933,39 @@ export default function LLMPage() {
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
+          <h1 className="font-semibold text-xl tracking-tight">API KEY 配置</h1>
           <p className="text-muted-foreground text-sm">
-            {t(
-              "Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.",
-            )}
+            全 Agent 共享的格式 / 模型 / 限速配置。点击卡片编辑，星标为当前激活配置。
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
-            <ZapIcon /> {t("Pool settings")}
+            <ZapIcon /> 轮询配置
             {poolOn && (
               <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
-                {t("On")}
+                已开启
               </Badge>
             )}
           </Button>
           <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-            <PlusIcon /> {t("Create")}
+            <PlusIcon /> 新建
           </Button>
         </div>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab} className="flex-1">
+      <Tabs defaultValue="profiles">
         <TabsList>
-          <TabsTrigger value="profiles">{t("Model profiles")}</TabsTrigger>
-          <TabsTrigger value="retry">{t("Retry & backoff")}</TabsTrigger>
+          <TabsTrigger value="profiles">模型配置</TabsTrigger>
+          <TabsTrigger value="retry">重试与退避</TabsTrigger>
         </TabsList>
 
         <TabsContent value="profiles" className="mt-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+
             {profiles.map((p) => {
               const h = healthOf(p, health.get(p.id));
               return (
-                // biome-ignore lint/a11y/useSemanticElements: the card contains its own action buttons; a native <button> would nest buttons (invalid HTML)
+                // biome-ignore lint/a11y/useSemanticElements: 卡片内含自己的操作按钮，用原生 <button> 会造成按钮嵌套（非法 HTML）
                 <Card
                   key={p.id}
                   role="button"
@@ -1174,7 +993,7 @@ export default function LLMPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate font-medium text-sm">{p.name}</span>
-                          <Badge variant="outline" className="uppercase" lang="en">
+                          <Badge variant="outline" className="uppercase">
                             {p.format}
                           </Badge>
                           <Badge variant="outline" className={cn("ml-auto", h.cls)} title={h.hint}>
@@ -1187,23 +1006,17 @@ export default function LLMPage() {
 
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
                       {p.api_key_hint && <span>{p.api_key_hint}</span>}
-                      <span>{t("{rps}/s · {rpm}/min", { rps: p.rate_per_second, rpm: p.rate_per_minute })}</span>
-                      {p.proxy && <span className="truncate">{t("Proxy {proxy}", { proxy: p.proxy })}</span>}
+                      <span>
+                        {p.rate_per_second}/s · {p.rate_per_minute}/min
+                      </span>
+                      {p.proxy && <span className="truncate">代理 {p.proxy}</span>}
                       {p.reasoning_effort && (
-                        <span>
-                          {t("Thinking {effort}", {
-                            effort: p.reasoning_effort === "off" ? t("off") : p.reasoning_effort,
-                          })}
-                        </span>
+                        <span>思考 {p.reasoning_effort === "off" ? "关" : p.reasoning_effort}</span>
                       )}
-                      {/* The two pool-related fields only matter when the pool is on; when it is off they take no space */}
+                      {/* 轮询相关的两个字段只在轮询开着时才有意义，关着时不占版面 */}
                       {poolOn &&
                         !p.is_default &&
-                        (p.pool_exclude ? (
-                          <span>{t("Excluded from pool")}</span>
-                        ) : (
-                          <span>{t("Priority {priority}", { priority: p.priority ?? 0 })}</span>
-                        ))}
+                        (p.pool_exclude ? <span>不参与轮询</span> : <span>优先级 {p.priority ?? 0}</span>)}
                     </div>
 
                     <div className="mt-1 flex gap-2">
@@ -1217,12 +1030,12 @@ export default function LLMPage() {
                           void activate(p.id, p.name);
                         }}
                       >
-                        {p.is_default ? t("Active") : t("Set as active")}
+                        {p.is_default ? "已激活" : "设为激活"}
                       </Button>
                       <Button
                         size="icon"
                         variant="outline"
-                        aria-label={t("Delete profile")}
+                        aria-label="删除配置"
                         onClick={(e) => {
                           e.stopPropagation();
                           void remove(p);
@@ -1237,7 +1050,7 @@ export default function LLMPage() {
             })}
             {profiles.length === 0 && (
               <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
-                {t('No model profiles yet — click "Create" in the top right to add the first one.')}
+                还没有模型配置，点击右上角「新建」创建第一个。
               </div>
             )}
           </div>
@@ -1248,7 +1061,20 @@ export default function LLMPage() {
         </TabsContent>
       </Tabs>
 
-      <ProfileSheet profile={editing} open={editOpen} onOpenChange={setEditOpen} onSaved={() => void load()} />
+      {/* 两条线路的入口：自部署站 / 官转折扣站。
+          放在模型配置下面 —— 先看/配自己的 key，再考虑要不要换线路。 */}
+      <PortalsCards />
+
+      <ProfileSheet
+        profile={editing}
+        open={editOpen}
+        onOpenChange={(o) => {
+          setEditOpen(o);
+          if (!o) setPresetForNew(null);
+        }}
+        onSaved={() => void load()}
+        presetLabel={presetForNew}
+      />
       <PoolSheet open={poolOpen} onOpenChange={setPoolOpen} pool={pool} onReload={loadPool} />
     </div>
   );

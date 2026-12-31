@@ -32,7 +32,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
-import { t } from "@/i18n";
 import { api } from "@/lib/api";
 import type { AssetInterceptRuleInput, TaskCategory, TaskTemplate } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -43,9 +42,11 @@ interface TemplateDraft {
   goal: string;
   categoryID: number | null;
   interceptRules: AssetInterceptRuleInput[];
+  remark: string;
+  workerCount: string; // 用 string 存输入框草稿，保存时转数字
 }
 
-// TemplateSeed holds the initial values carried over from the creation form when using "Save as template".
+// TemplateSeed 是「另存为模板」时从创建表单带入的初值。
 type TemplateSeed = Pick<TemplateDraft, "description" | "goal" | "categoryID" | "interceptRules">;
 
 interface TaskTemplateManagerProps {
@@ -64,6 +65,8 @@ const emptyDraft = (): TemplateDraft => ({
   goal: "",
   categoryID: null,
   interceptRules: [],
+  remark: "",
+  workerCount: "",
 });
 
 function templateDraft(template: TaskTemplate): TemplateDraft {
@@ -73,6 +76,8 @@ function templateDraft(template: TaskTemplate): TemplateDraft {
     goal: template.goal,
     categoryID: template.category_id ?? null,
     interceptRules: template.intercept_rules ?? [],
+    remark: template.remark ?? "",
+    workerCount: template.worker_count ? String(template.worker_count) : "",
   };
 }
 
@@ -111,6 +116,8 @@ function TaskTemplateManager({
           goal: seed.goal,
           categoryID: seed.categoryID,
           interceptRules: seed.interceptRules,
+          remark: "",
+          workerCount: "",
         });
       } else if (templates[0]) {
         setSelectedID(templates[0].id);
@@ -150,9 +157,14 @@ function TaskTemplateManager({
       intercept_rules: draft.interceptRules
         .map((r) => ({ ...r, pattern: r.pattern.trim() }))
         .filter((r) => r.pattern !== ""),
+        remark: draft.remark.trim(),
+        worker_count: (() => {
+          const n = Number(draft.workerCount.trim() || "0");
+          return Number.isInteger(n) && n >= 0 && n <= 64 ? n : 0;
+        })(),
     };
     if (!input.name || !input.description || !input.goal) {
-      toast.error(t("Fill in the template name, description, and goal"));
+      toast.error("请填写模板名称、描述和目标");
       return;
     }
     setSaving(true);
@@ -162,15 +174,15 @@ function TaskTemplateManager({
         onCreated(created);
         setSelectedID(created.id);
         setDraft(templateDraft(created));
-        toast.success(t("Template created"));
+        toast.success("模板已创建");
       } else {
         const updated = await api.updateTaskTemplate(selectedID, input);
         onUpdated(updated);
         setDraft(templateDraft(updated));
-        toast.success(t("Template updated"));
+        toast.success("模板已更新");
       }
     } catch (error) {
-      toast.error(t("Save failed: {error}", { error: (error as Error).message }));
+      toast.error(`保存失败：${(error as Error).message}`);
     } finally {
       setSaving(false);
     }
@@ -191,39 +203,35 @@ function TaskTemplateManager({
         startNew();
       }
       setDeleteOpen(false);
-      toast.success(t("Template deleted"));
+      toast.success("模板已删除");
     } catch (error) {
-      toast.error(t("Delete failed: {error}", { error: (error as Error).message }));
+      toast.error(`删除失败：${(error as Error).message}`);
     } finally {
       setDeleting(false);
     }
   }
 
-  let saveLabel = saving ? t("Saving") : t("Save changes");
-  if (!saving && selectedID == null) saveLabel = t("Create template");
+  let saveLabel = saving ? "保存中" : "保存修改";
+  if (!saving && selectedID == null) saveLabel = "创建模板";
 
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent className="grid h-full w-full! max-w-none! grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:w-[48rem]! sm:max-w-[48rem]!">
           <SheetHeader className="border-b px-6 py-5">
-            <SheetTitle>{t("Task template management")}</SheetTitle>
-            <SheetDescription>
-              {t(
-                "Templates store the description, goal, category, and task-level intercept/allow rules; edits do not affect already-created tasks.",
-              )}
-            </SheetDescription>
+            <SheetTitle>任务模板管理</SheetTitle>
+            <SheetDescription>模板保存描述、目标、分类与任务级拦截/允许规则；修改不会影响已经创建的任务。</SheetDescription>
           </SheetHeader>
           <div className="grid min-h-0 overflow-y-auto lg:grid-cols-[15rem_minmax(0,1fr)] lg:overflow-hidden">
             <div className="flex min-h-0 flex-col border-b p-3 lg:border-r lg:border-b-0">
               <Button type="button" variant="outline" className="w-full" onClick={startNew}>
                 <PlusIcon data-icon="inline-start" />
-                {t("Create template")}
+                新建模板
               </Button>
               <ScrollArea className="mt-2 max-h-44 lg:max-h-none lg:flex-1">
                 <div className="flex flex-col gap-1 pr-2">
                   {templates.length === 0 && (
-                    <p className="px-2 py-6 text-center text-muted-foreground text-sm">{t("No templates yet")}</p>
+                    <p className="px-2 py-6 text-center text-muted-foreground text-sm">暂无模板</p>
                   )}
                   {templates.map((template) => (
                     <button
@@ -245,37 +253,64 @@ function TaskTemplateManager({
             <ScrollArea className="min-h-0">
               <FieldGroup className="p-6">
                 <Field>
-                  <FieldLabel htmlFor="task-template-name">{t("Template name")}</FieldLabel>
+                  <FieldLabel htmlFor="task-template-name">模板名称</FieldLabel>
                   <Input
                     id="task-template-name"
                     value={draft.name}
                     maxLength={120}
-                    placeholder={t("e.g. External web penetration testing")}
+                    placeholder="例如：外部 Web 渗透"
                     onChange={(event) => updateDraft("name", event.target.value)}
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="task-template-description">{t("Description")}</FieldLabel>
+                  <FieldLabel htmlFor="task-template-description">描述</FieldLabel>
                   <Textarea
                     id="task-template-description"
                     className="min-h-28"
                     value={draft.description}
-                    placeholder={t("Test target and background")}
+                    placeholder="测试对象与背景"
                     onChange={(event) => updateDraft("description", event.target.value)}
                   />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="task-template-goal">{t("Goal")}</FieldLabel>
+                  <FieldLabel htmlFor="task-template-goal">目标</FieldLabel>
                   <Textarea
                     id="task-template-goal"
                     className="min-h-28"
                     value={draft.goal}
-                    placeholder={t("Goals the task needs to achieve")}
+                    placeholder="任务需要达成的目标"
                     onChange={(event) => updateDraft("goal", event.target.value)}
                   />
                 </Field>
+                {/* 备注与并发数：应用这个模板建任务时会一并带过去。 */}
                 <Field>
-                  <FieldLabel htmlFor="task-template-category">{t("Task category")}</FieldLabel>
+                  <FieldLabel htmlFor="task-template-remark">备注（可选）</FieldLabel>
+                  <Textarea
+                    id="task-template-remark"
+                    rows={2}
+                    placeholder="给这个模板记点上下文，例如：只测外网，别动内网"
+                    value={draft.remark}
+                    onChange={(e) => setDraft((d) => ({ ...d, remark: e.target.value }))}
+                    disabled={saving}
+                  />
+                  <FieldDescription>最多 2000 字；应用模板建任务时会写进任务备注。</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="task-template-workers">任务并发数（可选）</FieldLabel>
+                  <Input
+                    id="task-template-workers"
+                    type="number"
+                    min={0}
+                    max={64}
+                    placeholder="0 = 跟随全局"
+                    value={draft.workerCount}
+                    onChange={(e) => setDraft((d) => ({ ...d, workerCount: e.target.value }))}
+                    disabled={saving}
+                  />
+                  <FieldDescription>0 = 跟随系统全局设置；1-64 = 用这个模板建的任务单独开这么多 worker。</FieldDescription>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="task-template-category">任务分类</FieldLabel>
                   <NativeSelect
                     id="task-template-category"
                     className="w-full"
@@ -284,27 +319,23 @@ function TaskTemplateManager({
                       patchDraft({ categoryID: event.target.value === "" ? null : Number(event.target.value) })
                     }
                   >
-                    <NativeSelectOption value="">{t("Uncategorized")}</NativeSelectOption>
+                    <NativeSelectOption value="">未分类</NativeSelectOption>
                     {categories.map((c) => (
                       <NativeSelectOption key={c.id} value={String(c.id)}>
                         {c.name}
                       </NativeSelectOption>
                     ))}
                   </NativeSelect>
-                  <FieldDescription>
-                    {t("This category is prefilled when the template is applied (still editable).")}
-                  </FieldDescription>
+                  <FieldDescription>应用模板时预填此分类（可再改）。</FieldDescription>
                 </Field>
                 <Field>
-                  <FieldLabel>{t("Task-level intercept / allow rules")}</FieldLabel>
+                  <FieldLabel>任务级拦截 / 允许规则</FieldLabel>
                   <AssetInterceptRulesEditor
                     value={draft.interceptRules}
                     onChange={(rules) => patchDraft({ interceptRules: rules })}
                   />
                   <FieldDescription>
-                    {t(
-                      "These task-level rules are prefilled when the template is applied (intercept/allow, effective only for new tasks, never global).",
-                    )}
+                    应用模板时预填这些任务级规则（拦截/允许，仅对新任务生效，不进全局）。
                   </FieldDescription>
                 </Field>
               </FieldGroup>
@@ -314,11 +345,11 @@ function TaskTemplateManager({
             {selectedID != null && (
               <Button type="button" variant="destructive" className="sm:mr-auto" onClick={() => setDeleteOpen(true)}>
                 <Trash2Icon data-icon="inline-start" />
-                {t("Delete template")}
+                删除模板
               </Button>
             )}
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              {t("Close")}
+              关闭
             </Button>
             <Button type="button" disabled={saving} onClick={() => void save()}>
               {saving ? <Spinner data-icon="inline-start" /> : <SaveIcon data-icon="inline-start" />}
@@ -330,15 +361,11 @@ function TaskTemplateManager({
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {t('Delete template "{name}"?', { name: draft.name || t("Untitled template") })}
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("Tasks already created from this template are not affected.")}
-            </AlertDialogDescription>
+            <AlertDialogTitle>删除模板「{draft.name || "未命名模板"}」？</AlertDialogTitle>
+            <AlertDialogDescription>已由该模板创建的任务不会受到影响。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleting}>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
               disabled={deleting}
@@ -348,7 +375,7 @@ function TaskTemplateManager({
               }}
             >
               {deleting && <Spinner data-icon="inline-start" />}
-              {deleting ? t("Deleting") : t("Delete")}
+              {deleting ? "删除中" : "删除"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -391,7 +418,7 @@ export function TaskTemplateControls({
       setTemplates(await api.taskTemplates());
     } catch (error) {
       setTemplates([]);
-      toast.error(t("Failed to load templates: {error}", { error: (error as Error).message }));
+      toast.error(`加载模板失败：${(error as Error).message}`);
     } finally {
       setLoading(false);
     }
@@ -446,18 +473,18 @@ export function TaskTemplateControls({
     if (selectedTemplateID === id) onSelectedTemplateIDChange(null);
   };
 
-  let pickerPlaceholder = loading ? t("Loading templates") : t("No task templates yet");
-  if (!loading && templates.length > 0) pickerPlaceholder = t("Search and select a task template");
+  let pickerPlaceholder = loading ? "正在加载模板" : "暂无任务模板";
+  if (!loading && templates.length > 0) pickerPlaceholder = "搜索并选择任务模板";
 
   return (
     <>
       <Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <FieldLabel htmlFor="task-template-picker">{t("Task template")}</FieldLabel>
+          <FieldLabel htmlFor="task-template-picker">任务模板</FieldLabel>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="ghost" size="sm" onClick={() => openManager(null)}>
               <Settings2Icon data-icon="inline-start" />
-              {t("Manage templates")}
+              管理模板
             </Button>
             <Button
               type="button"
@@ -474,7 +501,7 @@ export function TaskTemplateControls({
               }
             >
               <SaveIcon data-icon="inline-start" />
-              {t("Save as template")}
+              另存为模板
             </Button>
           </div>
         </div>
@@ -495,7 +522,7 @@ export function TaskTemplateControls({
             showClear
           />
           <ComboboxContent portalContainer={portalContainer}>
-            <ComboboxEmpty>{t("No matching templates")}</ComboboxEmpty>
+            <ComboboxEmpty>没有匹配的模板</ComboboxEmpty>
             <ComboboxList>
               {(template) => (
                 <ComboboxItem key={template.id} value={template}>
@@ -511,11 +538,7 @@ export function TaskTemplateControls({
             </ComboboxList>
           </ComboboxContent>
         </Combobox>
-        <FieldDescription>
-          {t(
-            "Selecting copies the template's description, goal, category, and task-level rules; no link to the template is kept.",
-          )}
-        </FieldDescription>
+        <FieldDescription>选择后会复制模板的描述、目标、分类与任务级规则，不与模板保持关联。</FieldDescription>
       </Field>
 
       <AlertDialog
@@ -528,15 +551,13 @@ export function TaskTemplateControls({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('Use template "{name}"?', { name: pendingTemplate?.name ?? "" })}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {t("The description and goal already filled in will be overwritten by the template.")}
-            </AlertDialogDescription>
+            <AlertDialogTitle>使用模板「{pendingTemplate?.name}」？</AlertDialogTitle>
+            <AlertDialogDescription>当前已填写的描述和目标将被模板内容覆盖。</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("Cancel")}</AlertDialogCancel>
+            <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction onClick={() => pendingTemplate && applyTemplate(pendingTemplate)}>
-              {t("Overwrite and use")}
+              覆盖并使用
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

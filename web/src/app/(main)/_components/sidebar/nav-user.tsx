@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { EllipsisVertical, KeyRound, LogOut } from "lucide-react";
+import { BadgeCheck, EllipsisVertical, KeyRound, LogOut, Users } from "lucide-react";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
@@ -14,11 +14,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar";
-import { t } from "@/i18n";
 import { auth } from "@/lib/auth";
 import { getInitials } from "@/lib/utils";
 
 import { ChangePasswordDialog } from "./change-password-dialog";
+import { GuestAccessDialog } from "./guest-access-dialog";
+import { LicenseInfoDialog } from "./license-info-dialog";
 
 export function NavUser({
   user,
@@ -31,11 +32,27 @@ export function NavUser({
 }) {
   const { isMobile } = useSidebar();
   const [pwOpen, setPwOpen] = React.useState(false);
+  const [guestOpen, setGuestOpen] = React.useState(false);
+  const [licOpen, setLicOpen] = React.useState(false);
+  // 游客自己不该看到"游客入口"开关(他的写操作本来就被拦)。
+  const [isGuestUser, setIsGuestUser] = React.useState(false);
+
+  React.useEffect(() => {
+    const token = auth.getToken();
+    if (!token) return;
+    try {
+      const parts = token.split(".");
+      const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/")));
+      setIsGuestUser(payload.role === "guest");
+    } catch {
+      setIsGuestUser(false);
+    }
+  }, []);
 
   function handleLogout() {
     auth.clearToken();
-    // Hard navigation: let the browser start a fresh request with the cleared cookie,
-    // so middleware reads the empty token correctly and lets /login through
+    // 硬跳转：让浏览器用已清除的 cookie 发起全新请求，
+    // middleware 才能正确读到空 token 并放行 /login
     window.location.href = "/login";
   }
 
@@ -78,19 +95,31 @@ export function NavUser({
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setLicOpen(true)}>
+              <BadgeCheck />
+              授权信息
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setPwOpen(true)}>
               <KeyRound />
-              {t("Change password")}
+              修改密码
             </DropdownMenuItem>
+            {!isGuestUser && (
+              <DropdownMenuItem onClick={() => setGuestOpen(true)}>
+                <Users />
+                游客只读入口
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem onClick={handleLogout} className="text-destructive focus:text-destructive">
               <LogOut />
-              {t("Sign out")}
+              退出登录
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </SidebarMenuItem>
       <ChangePasswordDialog open={pwOpen} onOpenChange={setPwOpen} />
+      <GuestAccessDialog open={guestOpen} onOpenChange={setGuestOpen} />
+      <LicenseInfoDialog open={licOpen} onOpenChange={setLicOpen} />
     </SidebarMenu>
   );
 }

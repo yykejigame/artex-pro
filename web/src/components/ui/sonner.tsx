@@ -11,6 +11,11 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme as ToasterProps["theme"]}
       className="toaster group"
+      // 提示条放在内容区底部居中，而不是屏幕右下角 —— 右下角正对着发送按钮，
+      // 弹出来会挡住操作。offset 让它浮在输入框上方（输入区约 105px 高，
+      // 留 25px 间隙），没有输入框的页面也仍在视觉重心附近。
+      position="bottom-center"
+      offset={130}
       icons={{
         success: (
           <CircleCheckIcon className="size-4" />

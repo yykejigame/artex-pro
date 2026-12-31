@@ -470,6 +470,8 @@ const (
 	settingJudgeFailAction       = "llm_judge_fail_action"
 	settingJudgeAskTimeoutSecs   = "llm_judge_ask_timeout_seconds"
 	settingJudgeAskTimeoutAction = "llm_judge_ask_timeout_action"
+	settingJudgeRetryCount       = "llm_judge_retry_count"
+	settingJudgeRetryIntervalMS  = "llm_judge_retry_interval_ms"
 	settingJudgeMode             = "llm_judge_mode"
 )
 
@@ -484,6 +486,7 @@ const (
 // reply or a failed call goes to a human.
 const (
 	defaultJudgeTimeoutSecs      = 15
+	defaultJudgeRetryCount       = 3
 	defaultJudgeFailAction       = "ask"
 	defaultJudgeAskTimeoutSecs   = 300
 	defaultJudgeAskTimeoutAction = "deny"
@@ -500,6 +503,8 @@ type JudgeConfig struct {
 	FailAction        string `json:"fail_action"` // allow|ask|deny
 	AskTimeoutSeconds int    `json:"ask_timeout_seconds"`
 	AskTimeoutAction  string `json:"ask_timeout_action"` // allow|deny
+	RetryCount        int    `json:"retry_count"`        // LLM judge retry attempts (Pro 0.4.12)
+	RetryIntervalMS   int    `json:"retry_interval_ms"`  // retry backoff ms
 }
 
 // judgeConfig reads the judge configuration from settings, applying defaults for
@@ -514,6 +519,8 @@ func (i *Interceptor) judgeConfig() JudgeConfig {
 		FailAction:        i.getSettingChoice(settingJudgeFailAction, defaultJudgeFailAction, "allow", "ask", "deny"),
 		AskTimeoutSeconds: i.getSettingInt(settingJudgeAskTimeoutSecs, defaultJudgeAskTimeoutSecs),
 		AskTimeoutAction:  i.getSettingChoice(settingJudgeAskTimeoutAction, defaultJudgeAskTimeoutAction, "allow", "deny"),
+		RetryCount:        min(max(i.getSettingInt(settingJudgeRetryCount, defaultJudgeRetryCount), 0), MaxJudgeRetryCount),
+		RetryIntervalMS:   min(max(i.getSettingInt(settingJudgeRetryIntervalMS, defaultJudgeRetryIntervalMS), 0), MaxJudgeRetryIntervalMS),
 	}
 	// Prompt: stored value if non-empty, else the built-in template.
 	if v, ok, _ := i.db.GetSetting(settingJudgePrompt); ok && strings.TrimSpace(v) != "" {
@@ -879,6 +886,14 @@ func (i *Interceptor) Log(ctx context.Context, convID int64, dec Decision, toolN
 // page shows it and the sidebar badge lights up. The worker thread blocks just
 // like in a chat session — the user must visit the approvals page to unblock it.
 func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision, toolName string, input []byte) bool {
+	// 一键放行 (guard_auto_allow): when active every ask is approved at once and
+	// recorded in history with decision_source=auto_allow — no human click, no
+	// pending row, no wait. Covers rule asks, LLM-judge asks, C2 dangerous-task
+	// approvals, custom-tool asks and RoE asks (all go through HandleAsk).
+	if i.db != nil && i.AutoAllowStatus().Enabled {
+		i.autoAllowApprove(ctx, convID, dec, toolName, input)
+		return true
+	}
 	ruleID := dec.RuleID
 	taskID, agentName := taskInfoFromCtx(ctx)
 	taskEmit := taskEmitFromCtx(ctx)

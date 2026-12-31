@@ -173,6 +173,11 @@ func (sc *Scheduler) fireFindings(triggers []*db.AgentTrigger) {
 		}
 		msgCtx := findingTriggerContext(e)
 		for _, tr := range want {
+			if tr.AgentKey == db.FindingVerifierAgentKey {
+				// verifier 走 finding_checks 管线:先建 check 行(pending)再跑会话,不经通用触发队列
+				sc.s.dispatchFindingVerify(e)
+				continue
+			}
 			sc.s.StartTriggeredRun(tr.AgentKey, fmt.Sprintf("Finding trigger · task#%d", e.TaskID), tr.FindingMessage+msgCtx, e.TaskID, true, e.TaskDesc, e.TaskGoal)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/kb"
 )
 
 // Arsenal knowledge base endpoints (local custom): search/stats/manual CRUD.
@@ -28,7 +29,39 @@ func (s *Server) kbSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"results": entries, "returned": len(entries)})
+	out := map[string]any{"results": entries, "returned": len(entries)}
+	// Fusion: the same route also serves the Pro knowledge-base UI (system/kb),
+	// which expects the tiered ammo/playbook/negative result of the sqlite KB.
+	if s.kb != nil {
+		qv := r.URL.Query()
+		lim2 := atoiDefault(qv.Get("limit"), 100)
+		if lim2 <= 0 || lim2 > 200 {
+			lim2 = 100
+		}
+		opts := kb.SearchOptions{
+			Query: q, Categories: kbCSV(qv.Get("category")), Kind: strings.TrimSpace(qv.Get("kind")),
+			Tag: strings.TrimSpace(qv.Get("tag")), Component: strings.TrimSpace(qv.Get("component")),
+			CVE: strings.TrimSpace(qv.Get("cve")), Language: strings.TrimSpace(qv.Get("language")),
+			Source: strings.TrimSpace(qv.Get("source")), Polarity: kbCSV(qv.Get("polarity")),
+			SearchContent: qv.Get("content") != "0", Limit: lim2,
+		}
+		if v := qv.Get("verified"); v == "1" || v == "true" {
+			b := true
+			opts.Verified = &b
+		}
+		if res, e := s.kb.Search(opts); e == nil {
+			out["q"] = opts.Query
+			out["ammo"] = kbEntriesJSON(res.Ammo)
+			out["playbook"] = kbEntriesJSON(res.Playbook)
+			out["negative"] = kbEntriesJSON(res.Negative)
+			out["stats"] = map[string]int{
+				"total": res.Stats.Total, "verified": res.Stats.Verified,
+				"reused": res.Stats.Reused, "negative": res.Stats.Negative,
+			}
+			out["hint"] = res.Hint
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 // GET /api/kb/stats

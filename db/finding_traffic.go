@@ -380,12 +380,19 @@ type RecordFindingInput struct {
 	VulnClass, Name, Severity, Summary, Evidence, Worker string
 	Counterevidence, ConfidenceRationale                 string // optional; "" = not given
 	AssetIDs                                             []int64
+	Reproduction                                         json.RawMessage // structured reproduction; nil = not provided (Pro 0.4.12)
 }
 
 type RecordedFinding struct {
 	FindingID int64           `json:"finding_id,string"`
 	NodeID    int64           `json:"finding_node_id,string"`
 	Traffic   *FindingTraffic `json:"traffic"`
+
+	// Merged is set when the finding matched an existing confirmed/pending
+	// finding (Pro 0.4.12 db/finding_merge.go). MergedInto* point at the target.
+	Merged              bool  `json:"merged"`
+	MergedIntoFindingID int64 `json:"merged_into_finding_id,string,omitempty"`
+	MergedIntoNodeID    int64 `json:"merged_into_node_id,string,omitempty"`
 }
 
 // ctx is passed in by the caller for this transaction (rather than taking

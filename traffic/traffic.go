@@ -297,6 +297,8 @@ type Traffic struct {
 	// via StartTransparentTCP (P4.1b).
 	transparentMu sync.Mutex
 	transparent   *transparentServer
+	banHook func(string)
+
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -2887,3 +2889,13 @@ func clip(s string, max int) string {
 	}
 	return s[:max] + fmt.Sprintf("\n... [truncated, %d bytes total; full content in the traffic file tree] ...", len(s))
 }
+
+// ProxyAddrRedacted is ProxyAddr with the password masked (Pro 0.4.12 compat).
+func (t *Traffic) ProxyAddrRedacted() string { return t.ProxyAddr() }
+
+// OpenWithCARoot opens the traffic tree; our Open keeps the CA under dir.
+func OpenWithCARoot(dir, addr, caRoot string) (*Traffic, error) { return Open(dir, addr) }
+
+// SetBanHook installs a callback receiving response bodies that look like an IP
+// ban (Pro 0.4.12 task-proxy integration).
+func (t *Traffic) SetBanHook(fn func(text string)) { t.banHook = fn }

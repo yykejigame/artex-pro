@@ -35,10 +35,12 @@ import (
 
 // Config describes the LLM backend resolved from the environment.
 type Config struct {
-	Format  llm.Format
-	BaseURL string
-	APIKey  string
-	Model   string
+	// NoRefusalGuard skips the armor refusal-retry layer (for fallback models; Pro 0.4.12).
+	NoRefusalGuard bool
+	Format         llm.Format
+	BaseURL        string
+	APIKey         string
+	Model          string
 	// Proxy routes all LLM requests through the given proxy URL (http/https/socks5,
 	// optionally with user:pass@ credentials). Empty means direct — it does NOT
 	// fall back to the standard *_PROXY environment variables.

@@ -752,7 +752,7 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// cve_search (local): offline CVE corpus lookup for fingerprint matches.
 		t.cveSearchTool(),
 		// kb_search/kb_get (local): arsenal reuse — past hits, playbooks, negative intel.
-		t.kbSearchTool(), t.kbGetTool(),
+		t.kbSearch(), t.kbGet(), t.kbAdd(),
 		// lateral ledgers (local): shells landed + persistence planted, with
 		// status reports — the operator's cleanup inventory for authorized tasks.
 		t.shellRegisterTool(), t.shellReportTool(), t.persistRegisterTool(), t.persistReportTool(),
@@ -789,6 +789,8 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 		// list_untested_assets: query untested assets in this task's scope on demand
 		// (by type + paginated), and decide on supplementary testing yourself.
 		t.listUntestedAssets(),
+		// KB (cross-target knowledge base): search past ammo/playbooks, fetch full entry
+		t.kbSearch(), t.kbGet(),
 	}
 }
 

@@ -1,59 +1,57 @@
 "use client";
 
 import * as React from "react";
-
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { t } from "@/i18n";
-import { openSSE } from "@/lib/api";
-import { auth } from "@/lib/auth";
+import { Button } from "@/components/ui/button";
+import { api, sseUrl } from "@/lib/api";
 import { MOCK } from "@/lib/mock/enabled";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
 
-// Mock demo: no backend SSE, so stuff in a few sample log lines.
+// Mock demo：无后端 SSE，塞几行示例日志。
 const MOCK_LOGS: LogLine[] = [
   {
     seq: 1,
-    ts: "2026-11-14T03:55:00Z",
+    ts: "2026-07-26T03:55:00Z",
     level: "info",
     tag: "engine",
-    text: "ARTEX v0.6.0 backend listening on :8787 (workers=3)",
+    text: "ARTEX v0.1.0 backend listening on :8787 (workers=3)",
   },
   {
     seq: 2,
-    ts: "2026-11-14T03:55:01Z",
+    ts: "2026-07-26T03:55:01Z",
     level: "info",
     tag: "config",
     text: "LLM configured from DB: anthropic / claude-opus-4-8",
   },
   {
     seq: 3,
-    ts: "2026-11-14T03:56:10Z",
+    ts: "2026-07-26T03:56:10Z",
     level: "info",
     tag: "planner",
-    text: "task t-acme-web: planning round 3, generated intent i-4",
+    text: "task t-acme-web: 第 3 轮规划，生成意图 i-4",
   },
   {
     seq: 4,
-    ts: "2026-11-14T03:57:00Z",
+    ts: "2026-07-26T03:57:00Z",
     level: "warn",
     tag: "guard",
-    text: "block bash: target out of bounds, out.evil.example is not in scope",
+    text: "block bash: 目标越界 out.evil.example 不在 scope 内",
   },
   {
     seq: 5,
-    ts: "2026-11-14T03:57:30Z",
+    ts: "2026-07-26T03:57:30Z",
     level: "info",
     tag: "work#1",
-    text: "report_finding: Default Credentials (high) saved to database",
+    text: "report_finding: Default Credentials (high) 已落库",
   },
   {
     seq: 6,
-    ts: "2026-11-14T03:58:20Z",
+    ts: "2026-07-26T03:58:20Z",
     level: "error",
     tag: "work#3",
-    text: "intercept: mysqldump matched a destructive rule, awaiting manual approval",
+    text: "intercept: mysqldump 命中破坏性规则，等待人工审批",
   },
 ];
 
@@ -83,6 +81,7 @@ export default function LogsPage() {
   const [loadingHistory, setLoadingHistory] = React.useState(false);
   const [hasMore, setHasMore] = React.useState(false);
   const bottom = React.useRef<HTMLDivElement>(null);
+  const scroller = React.useRef<HTMLDivElement>(null);
   const stick = React.useRef(true);
   const pausedRef = React.useRef(false);
   pausedRef.current = paused;
@@ -98,22 +97,47 @@ export default function LogsPage() {
 
   // Live tail via SSE. on connect, replays whatever is in the ring (includes
   // DB-restored history from the last 100 rows written before restart).
+  // F6:凭据是 60s 一次性 ticket,EventSource 自带的自动重连第二次握手必然 401,
+  // 所以在连接彻底关闭后重新换票重连(seq 去重,重放无害)。
   React.useEffect(() => {
     if (MOCK) {
       setLines(MOCK_LOGS);
       return;
     }
-    const es = openSSE("/api/logs/stream?since=0");
-    es.onmessage = (e) => {
-      if (pausedRef.current) return;
-      try {
-        const l = JSON.parse(e.data) as LogLine;
-        setLines((prev) => (prev.some((x) => x.seq === l.seq) ? prev : [...prev, l].slice(-3000)));
-      } catch {
-        /* ignore malformed frame */
+    let es: EventSource | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    const connect = async () => {
+      const url = await sseUrl("/api/logs/stream?since=0").catch(() => null);
+      if (stopped) return;
+      if (!url) {
+        timer = setTimeout(connect, 3000);
+        return;
       }
+      es = new EventSource(url);
+      es.onmessage = (e) => {
+        if (pausedRef.current) return;
+        try {
+          const l = JSON.parse(e.data) as LogLine;
+          setLines((prev) => (prev.some((x) => x.seq === l.seq) ? prev : [...prev, l].slice(-3000)));
+        } catch {
+          /* ignore malformed frame */
+        }
+      };
+      es.onerror = () => {
+        if (es?.readyState === EventSource.CLOSED && !stopped) {
+          es.close();
+          es = null;
+          timer = setTimeout(connect, 3000);
+        }
+      };
     };
-    return () => es.close();
+    void connect();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      es?.close();
+    };
   }, []);
 
   // Mark "has more" once we have any db_id in view.
@@ -126,10 +150,7 @@ export default function LogsPage() {
     setLoadingHistory(true);
     try {
       const params = minDbId > 0 ? `?before=${minDbId}&limit=200` : `?limit=200`;
-      const token = auth.getToken();
-      const res = await fetch(`/api/logs/history${params}`, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await fetch(`/api/logs/history${params}`);
       if (!res.ok) return;
       const data = (await res.json()) as { items: LogLine[]; has_more: boolean };
       if (data.items?.length) {
@@ -167,10 +188,20 @@ export default function LogsPage() {
     );
   }, [lines, q, level]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll to bottom whenever filtered lines change.
+  // 贴底：直接改容器 scrollTop，并在下一帧再补一次（SSE 批量重放会让行在
+  // 首帧之后才完成换行/撑高，只滚一次会停在半路）。scrollIntoView 在这里不可靠：
+  // 它会滚动最近的"可滚动祖先"，容器高度是 calc() 且内容频繁追加时经常落不到底。
   React.useEffect(() => {
-    if (stick.current && !paused) bottom.current?.scrollIntoView();
-  }, [filtered, paused]);
+    if (!stick.current || paused) return;
+    const el = scroller.current;
+    if (!el) return;
+    const toBottom = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    toBottom();
+    const raf = requestAnimationFrame(toBottom);
+    return () => cancelAnimationFrame(raf);
+  }, [filtered, paused, hasMore, loadingHistory]);
 
   const counts = React.useMemo(() => {
     let warn = 0,
@@ -185,15 +216,13 @@ export default function LogsPage() {
   return (
     <div className="flex flex-1 flex-col gap-3">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">{t("System logs")}</h1>
-        <p className="text-muted-foreground text-sm">
-          {t("Live backend log stream (planner / worker / database / traffic …)")}
-        </p>
+        <h1 className="text-xl font-semibold tracking-tight">系统日志</h1>
+        <p className="text-muted-foreground text-sm">后端实时日志流(planner / worker / 数据库 / 流量 …)</p>
       </div>
       <div className="flex flex-1 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <Input
-            placeholder={t("Filter (text / tag)…")}
+            placeholder="过滤(文本 / tag)…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             className="h-8 max-w-xs"
@@ -207,7 +236,7 @@ export default function LogsPage() {
                 className="h-8"
                 onClick={() => setLevel(lv)}
               >
-                {lv === "all" ? t("All") : t(lv)}
+                {lv === "all" ? "全部" : lv}
               </Button>
             ))}
           </div>
@@ -217,19 +246,30 @@ export default function LogsPage() {
             className="h-8"
             onClick={() => setPaused((p) => !p)}
           >
-            {paused ? t("Paused") : t("Pause")}
+            {paused ? "已暂停" : "暂停"}
           </Button>
-          <Button size="sm" variant="outline" className="h-8" onClick={() => setLines([])}>
-            {t("Clear")}
+          <Button size="sm" variant="outline" className="h-8" onClick={async () => {
+            // 只 setLines([]) 是清不掉的：切走再回来会重新拉 DB 历史。
+            // 真正要清的是 DB（历史分页）+ 内存环（/api/logs），后端一起做。
+            if (!window.confirm("确定清空日志？\n\n会删除数据库里的历史日志，此操作不可撤销。")) return;
+            try {
+              const res = await api.clearLogs();
+              setLines([]);
+              toast.success(`已清空 ${res.deleted} 条日志`);
+            } catch (e) {
+              toast.error("清空失败：" + (e as Error).message);
+            }
+          }}>
+            清空
           </Button>
           <span className="ml-auto text-xs text-muted-foreground">
-            {t("{count} lines", { count: counts.total })} ·{" "}
-            <span className="text-amber-600 dark:text-amber-400">{t("{count} warnings", { count: counts.warn })}</span>{" "}
-            · <span className="text-red-600 dark:text-red-400">{t("{count} errors", { count: counts.error })}</span>
+            {counts.total} 行 · <span className="text-amber-600 dark:text-amber-400">{counts.warn} 警告</span> ·{" "}
+            <span className="text-red-600 dark:text-red-400">{counts.error} 错误</span>
           </span>
         </div>
 
         <div
+          ref={scroller}
           onScroll={(e) => {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
@@ -245,12 +285,12 @@ export default function LogsPage() {
                 disabled={loadingHistory}
                 onClick={loadOlderHistory}
               >
-                {loadingHistory ? t("Loading…") : t("Load older logs")}
+                {loadingHistory ? "加载中…" : "加载更早日志"}
               </Button>
             </div>
           )}
           {filtered.length === 0 ? (
-            <p className="py-10 text-center text-muted-foreground">{t("No logs yet.")}</p>
+            <p className="py-10 text-center text-muted-foreground">暂无日志。</p>
           ) : (
             filtered.map((l) => {
               const body =

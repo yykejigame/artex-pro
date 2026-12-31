@@ -53,6 +53,18 @@ func TestExtractDeclaredURLs(t *testing.T) {
 	}
 }
 
+// noa's Compress tool speaks about the conversation, not the network: the
+// summary it carries quotes host names and addresses, and the gate used to
+// read those as declared targets. Each call then waited on a target approval
+// and the compression never applied, so the model kept retrying the same
+// range.
+func TestCompressDeclaresNoTargets(t *testing.T) {
+	in := []byte(`{"content":[{"startId":"m00001","endId":"m00042","topic":"review","summary":"probed https://app.example.com:443 (203.0.113.9) and 8.0.0.0:8080"}]}`)
+	if got := ExtractTargets("Compress", in); len(got) != 0 {
+		t.Fatalf("ExtractTargets(Compress) = %+v, want none: summary text is not a declared target", got)
+	}
+}
+
 // A name that a name rule blocks is blocked on the name as written: no lookup
 // is made for it, nor for another name of the same call that no rule blocks.
 func TestBlockRuleOnDeclaredNameNeedsNoLookup(t *testing.T) {

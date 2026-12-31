@@ -56,9 +56,9 @@ export default function ArmorPage() {
     try {
       const [c, r, s, p, prof] = await Promise.all([
         api.armorGetConfig(),
-        api.armorRules(),
+        api.armorLayerRules(),
         api.armorSamples(30),
-        api.armorPresets(),
+        api.armorLayerPresets(),
         api.llmProfiles().catch(() => []),
       ]);
       setCfg(c);

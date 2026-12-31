@@ -60,7 +60,9 @@ type Conversation struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 	// TargetGate is the per-conversation opt-in of the approval gate for asset
 	// targets (a chat has no task). false (default) = no gate.
-	TargetGate bool `json:"target_gate"`
+	TargetGate        bool   `json:"target_gate"`
+	WebShellSessionID *int64 `json:"webshell_session_id,omitempty"`
+	C2SessionID       *int64 `json:"c2_session_id,omitempty"`
 }
 
 // ConversationPatch updates only the fields whose pointers are non-nil.

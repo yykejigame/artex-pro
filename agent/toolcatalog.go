@@ -49,7 +49,7 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 	ts := NewToolSet(nil, "")
 	return map[string][]actool.CoreTool{
 		"mainagent": ts.MainAgentTools(),
-		"planner":   ts.PlannerTools(),
+		"planner":   append(ts.PlannerTools(), ts.kbSearch()),
 		"worker":    ts.WorkerTools(),
 		// goals (the goal decomposer) binds set_goals + set_constraints by default: it
 		// uses them to write the decomposed goals and extracted operation constraints
@@ -60,11 +60,11 @@ func builtinToolsByAgent() map[string][]actool.CoreTool {
 		// other domain tools can be checked on demand in the UI.
 		// New databases are seeded from here; old databases are migrated by seedAutoDefaultBindings
 		// and seedAutoGoalConstraintBindings.
-		"auto": {ts.addFinding(), ts.insertAssets(), ts.addCompanyScope(), ts.listAssets(), ts.listCompanies(), ts.setGoals(), ts.setConstraints()},
+		"auto": {ts.addFinding(), ts.insertAssets(), ts.addCompanyScope(), ts.listAssets(), ts.listCompanies(), ts.setGoals(), ts.setConstraints(), ts.kbSearch(), ts.kbGet()},
 		// pentest (solo pentest agent) binds by default: list assets / insert assets /
 		// report finding / list findings / list companies.
 		// New databases are seeded from here; old databases are migrated by seedPentestDefaultBindings.
-		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials()},
+		"pentest": {ts.listAssets(), ts.insertAssets(), ts.addFinding(), ts.listFindings(), ts.listCompanies(), ts.saveTaskCredential(), ts.listTaskCredentials(), ts.kbSearch(), ts.kbGet()},
 	}
 }
 

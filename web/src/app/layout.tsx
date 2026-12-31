@@ -6,6 +6,8 @@ import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { APP_CONFIG } from "@/config/app-config";
 import { fontVars } from "@/lib/fonts/registry";
+import { DynamicBackdrop } from "@/components/dynamic-backdrop";
+import { ScreenWatermark } from "@/components/screen-watermark";
 import { PREFERENCE_DEFAULTS } from "@/lib/preferences/preferences-config";
 import { ThemeBootScript } from "@/scripts/theme-boot";
 import { PreferencesStoreProvider } from "@/stores/preferences/preferences-provider";
@@ -25,6 +27,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
       lang="en"
       data-theme-mode={theme_mode}
       data-theme-preset={theme_preset}
+      data-bg="dynamic"
       data-content-layout={content_layout}
       data-navbar-style={navbar_style}
       data-sidebar-variant={sidebar_variant}
@@ -37,6 +40,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
         <ThemeBootScript />
       </head>
       <body className={`${fontVars} min-h-screen antialiased`}>
+        <DynamicBackdrop />
         <TooltipProvider>
           <PreferencesStoreProvider
             themeMode={theme_mode}
@@ -46,6 +50,7 @@ export default function RootLayout({ children }: Readonly<{ children: ReactNode 
             font={font}
           >
             {children}
+            <ScreenWatermark />
             <Toaster />
           </PreferencesStoreProvider>
         </TooltipProvider>

@@ -67,14 +67,6 @@ posture-runs/
 # benchmark runner output (one dir per run)
 benchmark-results/
 
-# local workstation artifacts (never publish)
-/work/
-/evidence/
-/r.json
-/intercept-auto.log
-/artex
-/artex.bak-*
-/artex.prev-*
-/artex.log*
-/.intercept-auth
-/.intercept-token
+# local pentest evidence artifacts (target data; keep local, not on GitHub)
+/evidence/*/
+/docs/2026-12-30_pentest-booan-report.md
